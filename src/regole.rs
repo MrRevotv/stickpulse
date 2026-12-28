@@ -87,6 +87,35 @@ pub fn scudi(n: &sc::VehicleState) -> Option<f32> {
     n.shields.as_ref().map(|s| s.level)
 }
 
+fn motori_accesi(n: &sc::VehicleState) -> bool {
+    n.power.as_ref().is_none_or(|p| p.engines)
+}
+
+/// L'idrogeno, solo quando il dato c'è: a motori spenti il gioco manda 0 anche col serbatoio pieno.
+/// Lo stesso fa con chi non è ai comandi, e lì manca anche il carburante quantum.
+pub fn idrogeno(n: &sc::VehicleState) -> Option<f32> {
+    let s = strumenti(n)?;
+    let manca = s.hydrogen_fuel <= 0.0 && s.quantum_fuel.is_none();
+    (motori_accesi(n) && !manca).then_some(s.hydrogen_fuel)
+}
+
+/// Il carburante quantum, che a motori spenti non è affidabile come l'idrogeno.
+pub fn carburante_quantum(n: &sc::VehicleState) -> Option<f32> {
+    strumenti(n)?.quantum_fuel.filter(|_| motori_accesi(n))
+}
+
+/// Il motore quantum si sta caricando o allineando, o è pronto a saltare verso la meta.
+/// Il gioco manda `Aligning` solo un attimo prima del salto: fino a lì lo stato è `Idle` e salgono le percentuali.
+fn quantum_si_prepara(q: &sc::VehicleQuantumTravel) -> bool {
+    use sc::QuantumTravelState as Q;
+    match q.state() {
+        Q::Aligning => true,
+        Q::Idle => q.calibration_ratio > 0.0 || q.spool_ratio > 0.0 && q.spool_ratio < 1.0,
+        Q::Cooldown => q.calibration_ratio > 0.0,
+        _ => false,
+    }
+}
+
 fn allarme(s: Spia) -> bool {
     grave(s) || matches!(s, Spia::MinorOn | Spia::MinorFlashing)
 }
@@ -131,7 +160,6 @@ pub fn vera(c: Condizione, f: &Frame, soglia: f32) -> bool {
     let strum = strumenti(n);
     let boost = strum.and_then(|s| s.boost.as_ref());
     let astronave = n.r#type() == sc::VehicleType::Spaceship;
-    let motori = n.power.as_ref().is_none_or(|p| p.engines);
     let carrello = n.flight.as_ref().and_then(|v| v.state.as_ref()).map(|s| s.gear());
     let quantum = n.quantum_travel.as_ref().map(|q| q.state());
     let modo = n.master_mode.as_ref().map(|m| m.mode());
@@ -147,15 +175,15 @@ pub fn vera(c: Condizione, f: &Frame, soglia: f32) -> bool {
         ScudiBassi => scudi(n).is_some_and(|l| l * 100.0 < soglia),
         BoostAcceso => boost.is_some_and(|b| b.engaged),
         BoostBasso => {
-            astronave && motori && !a_terra(n) && boost.is_some_and(|b| b.critical || b.reserves * 100.0 < soglia)
+            astronave && motori_accesi(n) && !a_terra(n) && boost.is_some_and(|b| b.critical || b.reserves * 100.0 < soglia)
         }
-        CarburanteBasso => astronave && strum.is_some_and(|s| s.hydrogen_fuel * 100.0 < soglia),
-        CarburanteQuantumBasso => strum.and_then(|s| s.quantum_fuel).is_some_and(|q| q * 100.0 < soglia),
+        CarburanteBasso => astronave && idrogeno(n).is_some_and(|l| l * 100.0 < soglia),
+        CarburanteQuantumBasso => carburante_quantum(n).is_some_and(|l| l * 100.0 < soglia),
         // Il gioco ogni tanto manda picchi impossibili (visti fino a 60 G).
         ForzaG => strum
             .and_then(|s| s.g_meter.as_ref())
             .is_some_and(|g| g.current > soglia && g.current < 30.0),
-        QuantumAllinea => quantum == Some(Q::Aligning),
+        QuantumAllinea => n.quantum_travel.as_ref().is_some_and(quantum_si_prepara),
         QuantumViaggio => quantum == Some(Q::Traveling),
         QuantumRaffredda => quantum == Some(Q::Cooldown),
         CarrelloMuove => matches!(carrello, Some(D::Deploying | D::Retracting)),
@@ -226,6 +254,58 @@ mod prove {
         let n = f.vehicle.as_mut().unwrap().state.as_mut().unwrap();
         n.master_mode.as_mut().unwrap().mode = sc::VehicleMasterMode::Navigation as i32;
         assert_eq!(passo(&mut m, &f, t), None);
+    }
+
+    /// Le combinazioni viste nelle registrazioni del gioco.
+    #[test]
+    fn il_carburante_conta_solo_quando_il_dato_c_e() {
+        let prova = |motori, idrogeno, quantum| {
+            let mut f = volo(1.0, 1.0);
+            let n = f.vehicle.as_mut().unwrap().state.as_mut().unwrap();
+            n.power.as_mut().unwrap().engines = motori;
+            let s = n.flight.as_mut().unwrap().instruments.as_mut().unwrap();
+            (s.hydrogen_fuel, s.quantum_fuel) = (idrogeno, quantum);
+            (vera(CarburanteBasso, &f, 15.0), vera(CarburanteQuantumBasso, &f, 15.0))
+        };
+        // Appena seduto, a motori spenti.
+        assert_eq!(prova(false, 0.0, None), (false, false));
+        assert_eq!(prova(false, 0.0, Some(0.0)), (false, false));
+        assert_eq!(prova(false, 0.1, Some(0.1)), (false, false));
+        // Copilota: motori accesi, ma il gioco non gli manda il carburante.
+        assert_eq!(prova(true, 0.0, None), (false, false));
+        // In volo: pieno, quasi vuoto, nave senza quantum, vuoto del tutto.
+        assert_eq!(prova(true, 1.0, Some(1.0)), (false, false));
+        assert_eq!(prova(true, 0.1, Some(0.1)), (true, true));
+        assert_eq!(prova(true, 0.1, None), (true, false));
+        assert_eq!(prova(true, 0.0, Some(0.0)), (true, true));
+    }
+
+    /// Un salto vero, come si vede nelle registrazioni del gioco.
+    #[test]
+    fn il_quantum_lampeggia_da_quando_si_carica() {
+        use sc::QuantumTravelState as Q;
+        for (stato, carica, allineamento, atteso) in [
+            (Q::Off, 0.0, 0.0, None),
+            (Q::Idle, 0.0, 0.0, None),
+            (Q::Idle, 0.4, 0.0, Some(QuantumAllinea)),
+            // Carico, ma senza una meta davanti.
+            (Q::Idle, 1.0, 0.0, None),
+            (Q::Idle, 1.0, 0.5, Some(QuantumAllinea)),
+            (Q::Idle, 1.0, 1.0, Some(QuantumAllinea)),
+            (Q::Aligning, 1.0, 1.0, Some(QuantumAllinea)),
+            (Q::Traveling, 1.0, 1.0, Some(QuantumViaggio)),
+            (Q::Cooldown, 0.5, 0.0, None),
+            (Q::Cooldown, 0.5, 0.5, Some(QuantumAllinea)),
+        ] {
+            let mut f = volo(1.0, 1.0);
+            f.vehicle.as_mut().unwrap().state.as_mut().unwrap().quantum_travel = Some(sc::VehicleQuantumTravel {
+                state: stato as i32,
+                spool_ratio: carica,
+                calibration_ratio: allineamento,
+                ..Default::default()
+            });
+            assert_eq!(passo(&mut Motore::default(), &f, Instant::now()), atteso, "{stato:?} {carica} {allineamento}");
+        }
     }
 
     #[test]

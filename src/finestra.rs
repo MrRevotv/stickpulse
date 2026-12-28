@@ -2,7 +2,7 @@
 use crate::{
     Condiviso, Gioco, Joystick,
     aggiornamento::{AUTORE, Fase, PAGINA, VERSIONE},
-    config::{Colore, Condizione, Config, Effetto, Led, Regola, SPENTO, Scheda, regole_di_partenza},
+    config::{Colore, Condizione, Config, Effetto, Led, Regola, SPENTO, Scheda, Vibrazione, regole_di_partenza},
     led::colore_adesso,
     regole, sc,
     stile::{self, *},
@@ -171,6 +171,9 @@ fn riassunto_regola(r: &Regola) -> String {
     }
     if r.durata >= 0.05 {
         parti.push(format!("resta {} s", format!("{:.1}", r.durata).replace('.', ",")));
+    }
+    if r.vibrazione != Vibrazione::No {
+        parti.push("vibra".into());
     }
     parti.join("  ·  ")
 }
@@ -360,7 +363,7 @@ impl Finestra {
                     match (&v.errore_led, v.joystick.len()) {
                         (Some(e), _) => pallino(ui, ROSSO, e),
                         _ if v.pausa => {}
-                        (_, 0) => pallino(ui, GIALLO, "Nessun joystick VIRPIL"),
+                        (_, 0) => pallino(ui, GIALLO, "Nessun joystick"),
                         (_, 1) => pallino(ui, VERDE, "1 joystick"),
                         (_, n) => pallino(ui, VERDE, &format!("{n} joystick")),
                     }
@@ -525,6 +528,16 @@ impl Finestra {
         campione(ui.painter(), area, schermo(colore_adesso(r, self.inizio.elapsed())), None);
         ui.add_space(4.0);
 
+        if v.joystick.iter().any(|j| j.ursa) {
+            ui.label("Vibrazione");
+            segmenti(ui, &mut r.vibrazione, &[(Vibrazione::No, "No"), (Vibrazione::Colpo, "Un colpo"), (Vibrazione::Impulsi, "Finché dura")]);
+            if r.vibrazione != Vibrazione::No {
+                ui.spacing_mut().slider_width = ui.available_width() - 74.0;
+                ui.add(Slider::new(&mut r.forza, 10..=100).suffix("%"));
+            }
+            ui.label(tenue("Sugli Ursa Minor la luce è solo bianca: del colore conta quanto è forte."));
+            ui.add_space(8.0);
+        }
         scegli_colore(ui, "primo", &mut r.colore);
         ui.add_space(8.0);
         segmenti(ui, &mut r.effetto, &[(Effetto::Fisso, "Fisso"), (Effetto::Lento, "Lento"), (Effetto::Veloce, "Veloce")]);
@@ -593,11 +606,11 @@ impl Finestra {
             ui.set_width(ui.available_width());
             ui.heading("Joystick collegati");
             if v.joystick.is_empty() {
-                ui.label(if v.pausa { "In pausa i joystick sono lasciati liberi." } else { "Nessuno. Collega un joystick VIRPIL: compare qui da solo." });
+                ui.label(if v.pausa { "In pausa i joystick sono lasciati liberi." } else { "Nessuno. Collega un VIRPIL o un WINWING Ursa Minor: compare qui da solo." });
             }
             for j in &v.joystick {
                 let mut usa = !self.config.esclusi.contains(&j.pid);
-                if opzione(ui, &mut usa, &j.nome, &format!("PID {:04X}", j.pid)) {
+                if opzione(ui, &mut usa, &j.nome, &format!("{}  ·  PID {:04X}", if j.ursa { "Luce bianca e vibrazione" } else { "LED a colori" }, j.pid)) {
                     self.config.esclusi.retain(|p| *p != j.pid);
                     if !usa {
                         self.config.esclusi.push(j.pid);
@@ -606,6 +619,25 @@ impl Finestra {
             }
         });
 
+        if v.joystick.iter().any(|j| j.ursa) {
+            scheda(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.heading("Ursa Minor");
+                ui.label("Luce quando non succede niente");
+                ui.add(Slider::new(&mut self.config.luce_ursa, 0..=100).suffix("%"));
+                ui.label(tenue("La luce della base è solo bianca: nelle situazioni cambia intensità o lampeggia. La vibrazione si sceglie in Colori, situazione per situazione."));
+                if principale(ui, format!("{}  Prova luce e vibrazione", segni::PLAY)).clicked() {
+                    let mut r = regole_di_partenza().swap_remove(1);
+                    (r.vibrazione, r.forza) = (Vibrazione::Impulsi, 60);
+                    self.prova(&r);
+                }
+            });
+        }
+
+        // Riguarda solo i VIRPIL.
+        if !v.joystick.is_empty() && v.joystick.iter().all(|j| j.ursa) {
+            return;
+        }
         scheda(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.heading("LED da colorare");
@@ -853,7 +885,7 @@ impl Finestra {
             });
             ui.label(tenue("Legge soltanto la telemetria del gioco, che resta su questo PC. In rete contatta solo GitHub, per gli aggiornamenti."));
             ui.label(tenue(
-                "Progetto gratuito, indipendente e non ufficiale: non è approvato né supportato da Roberts Space Industries, Cloud Imperium Games o VIRPIL Controls.",
+                "Progetto gratuito, indipendente e non ufficiale: non è approvato né supportato da Roberts Space Industries, Cloud Imperium Games, VIRPIL Controls o WINWING.",
             ));
         });
     }
@@ -880,8 +912,8 @@ fn valori(f: &sc::TelemetryStreamResponse) -> (Vec<Valore<f32>>, Vec<Valore<Stri
         ("Scudi", n.and_then(|n| n.shields.as_ref()).map(|s| s.level)),
         ("Scafo", n.and_then(|n| n.health)),
         ("Boost", strum.and_then(|s| s.boost.as_ref()).map(|b| b.reserves)),
-        ("Idrogeno", strum.map(|s| s.hydrogen_fuel)),
-        ("Carburante quantum", strum.and_then(|s| s.quantum_fuel)),
+        ("Idrogeno", n.and_then(regole::idrogeno)),
+        ("Carburante quantum", n.and_then(regole::carburante_quantum)),
         ("Salute pilota", vitali.and_then(|v| v.health.as_ref()).and_then(parte)),
         ("Ossigeno", vitali.and_then(|v| v.oxygen.as_ref()).and_then(parte)),
     ];
@@ -913,6 +945,8 @@ fn valori(f: &sc::TelemetryStreamResponse) -> (Vec<Valore<f32>>, Vec<Valore<Stri
         ("Nave", n.map(|n| n.class_name.replace('_', " "))),
         ("Modalità", n.and_then(|n| n.master_mode.as_ref()).map(modo)),
         ("Quantum", n.and_then(|n| n.quantum_travel.as_ref()).map(|q| quantum(q).into())),
+        ("Carica quantum", n.and_then(|n| n.quantum_travel.as_ref()).map(|q| format!("{:.0}%", q.spool_ratio * 100.0))),
+        ("Allineamento quantum", n.and_then(|n| n.quantum_travel.as_ref()).map(|q| format!("{:.0}%", q.calibration_ratio * 100.0))),
         ("Carrello", volo.and_then(|v| v.state.as_ref()).map(|s| carrello(s).into())),
         ("Velocità", strum.map(|s| format!("{:.0} m/s", s.speed))),
         ("Forza G", strum.and_then(|s| s.g_meter.as_ref()).map(|g| format!("{:.1} G", g.current))),
@@ -995,7 +1029,10 @@ mod prove {
     #[test]
     fn tutte_le_pagine_si_disegnano() {
         let (ctx, mut f) = finestra();
-        for ricerca in [None, Some(0)] {
+        let j = |ursa| Joystick { pid: 1, nome: "prova".into(), ursa };
+        for (ricerca, joystick) in [(None, vec![]), (Some(0), vec![j(false)]), (None, vec![j(true)]), (None, vec![j(false), j(true)])] {
+            f.condiviso.lock().unwrap().joystick = joystick;
+            f.config.regole.iter_mut().step_by(2).for_each(|r| r.vibrazione = Vibrazione::Impulsi);
             for frame in [None, Some(Default::default())] {
                 f.ricerca = ricerca;
                 f.condiviso.lock().unwrap().frame = frame;

@@ -45,6 +45,7 @@ struct Scena {
     forza_g: f32,
     salute: f32,
     ossigeno: f32,
+    motori: bool,
     missile: bool,
     prossimita: bool,
     avaria: bool,
@@ -74,6 +75,7 @@ impl Default for Scena {
             forza_g: 1.0,
             salute: 100.0,
             ossigeno: 100.0,
+            motori: true,
             missile: false,
             prossimita: false,
             avaria: false,
@@ -104,6 +106,9 @@ impl Scena {
         self.eva = c == Eva || self.eva && self.dove == Dove::Piedi;
         if matches!(c, Colpito | ScudiGiu | ScudiBassi) {
             self.modo = Modo::Scm;
+        }
+        if matches!(c, BoostBasso | CarburanteBasso | CarburanteQuantumBasso) {
+            self.motori = true;
         }
         match c {
             Morto => {
@@ -200,14 +205,23 @@ impl Scena {
                 shields: Some(sc::VehicleShields { level: scudi / 100.0, faces: vec![] }),
                 power: Some(sc::VehiclePowerState {
                     powerplants: true,
-                    engines: true,
+                    engines: self.motori,
                     weapons: true,
                     coolers: true,
                     shield_generators: !nav,
                     ..Default::default()
                 }),
                 master_mode: Some(sc::VehicleMasterModeState { mode: self.modo as i32, spooled: true }),
-                quantum_travel: Some(sc::VehicleQuantumTravel { state: self.quantum as i32, ..Default::default() }),
+                quantum_travel: Some(match self.quantum {
+                    // Come il gioco: mentre si allinea lo stato resta "pronto" e salgono le percentuali.
+                    Quantum::Aligning => sc::VehicleQuantumTravel {
+                        state: Quantum::Idle as i32,
+                        spool_ratio: 1.0,
+                        calibration_ratio: 0.5,
+                        ..Default::default()
+                    },
+                    q => sc::VehicleQuantumTravel { state: q as i32, ..Default::default() },
+                }),
                 annunciators: Some(sc::VehicleAnnunciator {
                     pwr: spia(self.avaria),
                     misl: spia(self.missile),
@@ -220,8 +234,9 @@ impl Scena {
                     settings: None,
                     instruments: Some(sc::VehicleFlightInstruments {
                         speed: 200.0,
-                        hydrogen_fuel: self.idrogeno / 100.0,
-                        quantum_fuel: Some(self.carburante_quantum / 100.0),
+                        // Come il gioco: a motori spenti il carburante non arriva.
+                        hydrogen_fuel: if self.motori { self.idrogeno / 100.0 } else { 0.0 },
+                        quantum_fuel: self.motori.then_some(self.carburante_quantum / 100.0),
                         g_meter: Some(sc::Gauge { current: self.forza_g, max: self.forza_g }),
                         boost: Some(sc::VehicleThrusterBoost {
                             engaged: self.boost_acceso,
@@ -426,6 +441,7 @@ impl Finestra {
             }
         });
         let s = &mut m.scena;
+        ui.checkbox(&mut s.motori, "Motori accesi");
         ui.columns(2, |ui| {
             for (i, (nome, valore, massimo)) in [
                 ("Scudi", &mut s.scudi, 100.0),
@@ -495,9 +511,11 @@ mod prove {
     #[test]
     fn il_volo_normale_e_il_menu_non_accendono_niente() {
         let t = Instant::now();
-        let f = Scena::default().frame(t);
-        for r in config::regole_di_partenza().iter().filter(|r| r.quando != Scm) {
-            assert!(!regole::vera(r.quando, &f, r.soglia), "{:?}", r.quando);
+        for motori in [true, false] {
+            let f = Scena { motori, ..Default::default() }.frame(t);
+            for r in config::regole_di_partenza().iter().filter(|r| r.quando != Scm) {
+                assert!(!regole::vera(r.quando, &f, r.soglia), "{:?}, motori {motori}", r.quando);
+            }
         }
         assert!(!regole::in_gioco(&Scena { dove: Dove::Menu, ..Default::default() }.frame(t)));
     }

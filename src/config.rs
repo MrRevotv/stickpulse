@@ -1,6 +1,6 @@
 //! Le impostazioni dell'utente, salvate in %APPDATA%\LuciVirpil\config.json.
 use serde::{Deserialize, Serialize};
-use std::{fs, io, path::PathBuf};
+use std::{fs, io, path::PathBuf, time::Duration};
 
 /// Un colore come lo capiscono i joystick: ogni canale va da 0 (spento) a 3 (massimo).
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -26,6 +26,27 @@ impl Effetto {
             Effetto::Veloce => "Lampeggio veloce",
         }
     }
+
+    /// Se a questo punto si vede il primo dei due colori.
+    pub fn prima_meta(self, da: Duration) -> bool {
+        let mezzo = match self {
+            Effetto::Fisso => return true,
+            Effetto::Lento => 500,
+            Effetto::Veloce => 125,
+        };
+        (da.as_millis() / mezzo).is_multiple_of(2)
+    }
+}
+
+/// Per i joystick che hanno un motore.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Vibrazione {
+    #[default]
+    No,
+    /// Una volta sola, quando la cosa comincia.
+    Colpo,
+    /// A impulsi, finché dura.
+    Impulsi,
 }
 
 /// A quale scheda del joystick appartiene un LED (stessi nomi di VPC_LED_Control).
@@ -119,7 +140,7 @@ impl Condizione {
             CarburanteQuantumBasso => "Carburante quantum basso",
             ForzaG => "Forza G alta",
             Prossimita => "Allarme prossimità",
-            QuantumAllinea => "Quantum: allineamento",
+            QuantumAllinea => "Quantum: carica e allineamento",
             QuantumViaggio => "Quantum: in viaggio",
             QuantumRaffredda => "Quantum: raffreddamento",
             CarrelloMuove => "Carrello in movimento",
@@ -162,6 +183,15 @@ pub struct Regola {
     pub soglia: f32,
     /// Secondi per cui il colore resta dopo che la condizione è finita.
     pub durata: f32,
+    #[serde(default)]
+    pub vibrazione: Vibrazione,
+    /// Percentuale.
+    #[serde(default = "forza_di_partenza")]
+    pub forza: u8,
+}
+
+fn forza_di_partenza() -> u8 {
+    60
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -174,6 +204,8 @@ pub struct Config {
     pub led: Vec<Led>,
     /// PID dei joystick da lasciare stare.
     pub esclusi: Vec<u16>,
+    /// Quanto è accesa la luce degli Ursa Minor quando non succede niente. Percentuale.
+    pub luce_ursa: u8,
     pub indirizzo: String,
     /// Vuota = la cerca da solo.
     pub cartella_gioco: String,
@@ -189,6 +221,7 @@ impl Default for Config {
             regole: regole_di_partenza(),
             led: vec![(Scheda::Add, 1), (Scheda::OnBoard, 1)],
             esclusi: vec![],
+            luce_ursa: 40,
             indirizzo: "127.0.0.1:2942".into(),
             cartella_gioco: String::new(),
             aggiorna_da_solo: true,
@@ -207,6 +240,8 @@ pub fn regole_di_partenza() -> Vec<Regola> {
         alterna: SPENTO,
         soglia: quando.soglia().map_or(0.0, |s| s.partenza),
         durata,
+        vibrazione: Vibrazione::No,
+        forza: forza_di_partenza(),
     };
     let (rosso, arancio, giallo) = (Colore(3, 0, 0), Colore(3, 1, 0), Colore(3, 3, 0));
     let (verde, ciano, blu) = (Colore(0, 3, 0), Colore(0, 3, 3), Colore(0, 0, 3));
@@ -298,5 +333,22 @@ impl Config {
         let provvisorio = file.with_extension("tmp");
         fs::write(&provvisorio, serde_json::to_string_pretty(self)?)?;
         fs::rename(provvisorio, file)
+    }
+}
+
+#[cfg(test)]
+mod prove {
+    use super::*;
+
+    /// Un file salvato prima della vibrazione deve tenere tutte le scelte.
+    #[test]
+    fn si_leggono_le_impostazioni_vecchie() {
+        let vecchio = r#"{"standard":null,"regole":[{"quando":"Missile","attiva":true,"colore":[3,0,1],"effetto":"Veloce",
+            "alterna":[0,0,0],"soglia":0.0,"durata":0.5}],"led":[["Add",2]],"esclusi":[17297]}"#;
+        let mut c: Config = serde_json::from_str(vecchio).unwrap();
+        c.sistema();
+        assert_eq!((c.regole[0].quando, c.regole[0].colore), (Missile, Colore(3, 0, 1)));
+        assert_eq!((c.regole[0].vibrazione, c.regole[0].forza), (Vibrazione::No, 60));
+        assert_eq!((c.regole.len(), &c.led[..], &c.esclusi[..]), (30, &[(Scheda::Add, 2)][..], &[17297][..]));
     }
 }

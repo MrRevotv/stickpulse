@@ -8,6 +8,7 @@ mod regole;
 mod simulatore;
 mod stile;
 mod telemetria;
+mod ursa;
 
 /// I tipi generati dallo schema ufficiale di Star Citizen.
 #[allow(clippy::all, dead_code)]
@@ -39,6 +40,8 @@ pub const SIMULATORE: &str = "--simulatore";
 pub struct Joystick {
     pid: u16,
     nome: String,
+    /// Ursa Minor: luce solo bianca, ma vibra. Altrimenti è un VIRPIL.
+    ursa: bool,
 }
 
 /// Quello che i tre thread (finestra, LED, telemetria) si scambiano.

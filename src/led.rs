@@ -1,9 +1,10 @@
-//! Parla con i joystick VIRPIL via USB. Un thread solo decide il colore e lo manda, e solo quando cambia.
-//! Formato dei pacchetti: github.com/charliefoxtwo/Virpil-Communicator
+//! Parla con i joystick via USB. Un thread solo decide che cosa mostrare e lo manda, e solo quando cambia.
+//! Formato dei pacchetti VIRPIL: github.com/charliefoxtwo/Virpil-Communicator
 use crate::{
     Condiviso, Joystick, Stato,
-    config::{Colore, Effetto, Led, Regola, Scheda},
+    config::{Colore, Led, Regola, Scheda, Vibrazione},
     regole,
+    ursa::{self, COLPO, Ursa, WINWING},
 };
 use hidapi::{HidApi, HidDevice};
 use std::{
@@ -37,7 +38,7 @@ fn accendi((scheda, n): Led, Colore(r, g, b): Colore) -> [u8; 38] {
     p
 }
 
-/// Che cosa devono mostrare i joystick adesso.
+/// Che cosa devono mostrare i joystick VIRPIL adesso.
 #[derive(Clone, PartialEq, Debug)]
 enum Mostra {
     Profilo,
@@ -50,6 +51,8 @@ struct Aperto {
     hid: HidDevice,
     /// None = non si sa che cosa stia mostrando.
     mostra: Option<HashMap<Led, Colore>>,
+    /// Solo per gli Ursa Minor, che si comandano in un altro modo.
+    ursa: Option<Option<Ursa>>,
 }
 
 impl Aperto {
@@ -59,7 +62,20 @@ impl Aperto {
         Ok(())
     }
 
-    fn mostra(&mut self, m: &Mostra) -> hidapi::HidResult<()> {
+    /// Un Ursa Minor escluso resta come l'ha lasciato SimAppPro.
+    fn mai_toccato(&self) -> bool {
+        self.ursa == Some(None)
+    }
+
+    fn mostra(&mut self, m: &Mostra, u: Ursa) -> hidapi::HidResult<()> {
+        if let Some(adesso) = &mut self.ursa {
+            for p in ursa::pacchetti(adesso.take(), u) {
+                self.hid.write(&p)?;
+                thread::sleep(Duration::from_millis(2));
+            }
+            *adesso = Some(u);
+            return Ok(());
+        }
         let voluti: HashMap<Led, Colore> = match m {
             Mostra::Profilo => HashMap::new(),
             Mostra::Luci(led, c) => led.iter().map(|l| (*l, *c)).collect(),
@@ -84,16 +100,52 @@ impl Aperto {
 }
 
 pub fn colore_adesso(r: &Regola, da: Duration) -> Colore {
-    let mezzo = match r.effetto {
-        Effetto::Fisso => return r.colore,
-        Effetto::Lento => 500,
-        Effetto::Veloce => 125,
-    };
-    if (da.as_millis() / mezzo).is_multiple_of(2) { r.colore } else { r.alterna }
+    if r.effetto.prima_meta(da) { r.colore } else { r.alterna }
+}
+
+/// La regola in corso: da quando, e fino a quando dura il colpo di vibrazione che ha dato.
+struct Corso {
+    regola: Option<Regola>,
+    da: Instant,
+    colpo: Option<(Instant, u8)>,
+}
+
+impl Corso {
+    fn nuovo(ora: Instant) -> Self {
+        Corso { regola: None, da: ora, colpo: None }
+    }
+
+    fn segui(&mut self, regola: Option<Regola>, ora: Instant) {
+        if regola == self.regola {
+            return;
+        }
+        // Cambiare un'impostazione della stessa regola non è una cosa nuova che succede.
+        let nuova = regola.as_ref().map(|r| r.quando) != self.regola.as_ref().map(|r| r.quando);
+        if let Some(r) = &regola
+            && nuova
+            && r.vibrazione == Vibrazione::Colpo
+        {
+            // Il colpo finisce anche se la regola dura meno.
+            self.colpo = Some((ora + COLPO, r.forza));
+        }
+        (self.regola, self.da) = (regola, ora);
+    }
+
+    fn ursa(&self, ferma: u8, ora: Instant) -> Ursa {
+        let da = ora - self.da;
+        let impulsi = self.regola.as_ref().filter(|r| r.vibrazione == Vibrazione::Impulsi);
+        let vibra = match (impulsi, self.colpo) {
+            (_, Some((fine, forza))) if ora < fine => forza,
+            (Some(r), _) if (da.as_millis() / COLPO.as_millis()).is_multiple_of(2) => r.forza,
+            _ => 0,
+        };
+        let luce = self.regola.as_ref().map_or(ursa::percento(ferma), |r| ursa::luce(r, da));
+        Ursa { luce, vibra: ursa::percento(vibra) }
+    }
 }
 
 /// Decide che cosa mostrare e aggiorna quello che si vede nella finestra.
-fn decidi(s: &mut Stato, inizio: &mut (Option<Regola>, Instant), ora: Instant) -> Mostra {
+fn decidi(s: &mut Stato, corso: &mut Corso, ora: Instant) -> (Mostra, Ursa) {
     s.trova = s.trova.filter(|(_, fine)| *fine > ora);
     s.prova = s.prova.take().filter(|(_, fine)| *fine > ora);
 
@@ -105,23 +157,23 @@ fn decidi(s: &mut Stato, inizio: &mut (Option<Regola>, Instant), ora: Instant) -
     };
     if let Some((led, fine)) = s.trova {
         let bianco = (fine - ora).as_millis() / 250 % 2 == 1;
-        return Mostra::Luci(vec![led], if bianco { Colore(3, 3, 3) } else { Colore(3, 0, 3) });
+        let ferma = Ursa { luce: ursa::percento(s.config.luce_ursa), vibra: 0 };
+        return (Mostra::Luci(vec![led], if bianco { Colore(3, 3, 3) } else { Colore(3, 0, 3) }), ferma);
     }
     let regola = match &s.prova {
         Some((r, _)) => Some(r.clone()),
         None => s.attiva.and_then(|c| s.config.regole.iter().find(|r| r.quando == c)).cloned(),
     };
-    if regola != inizio.0 {
-        *inizio = (regola.clone(), ora);
-    }
-    s.colore = match &regola {
-        Some(r) => Some(colore_adesso(r, ora - inizio.1)),
+    corso.segui(regola, ora);
+    s.colore = match &corso.regola {
+        Some(r) => Some(colore_adesso(r, ora - corso.da)),
         None => s.config.standard,
     };
-    match s.colore {
+    let luci = match s.colore {
         Some(c) if !s.config.led.is_empty() => Mostra::Luci(s.config.led.clone(), c),
         _ => Mostra::Profilo,
-    }
+    };
+    (luci, corso.ursa(s.config.luce_ursa, ora))
 }
 
 pub fn avvia(condiviso: Condiviso) -> thread::JoinHandle<()> {
@@ -139,19 +191,20 @@ fn lavora(condiviso: &Condiviso) {
     };
     let mut aperti: HashMap<CString, Aperto> = HashMap::new();
     let mut prossima_ricerca = Instant::now();
-    let mut inizio = (None, Instant::now());
+    let mut corso = Corso::nuovo(Instant::now());
 
     loop {
         let ora = Instant::now();
-        let (mostra, esclusi, pausa, esci) = {
+        let ((mostra, ursa), ferma, esclusi, pausa, esci) = {
             let mut s = condiviso.lock().unwrap();
-            (decidi(&mut s, &mut inizio, ora), s.config.esclusi.clone(), s.pausa, s.esci)
+            let ferma = Ursa { luce: ursa::percento(s.config.luce_ursa), vibra: 0 };
+            (decidi(&mut s, &mut corso, ora), ferma, s.config.esclusi.clone(), s.pausa, s.esci)
         };
 
         // In pausa (o uscendo) si rimettono i colori del profilo e si lascia libero il joystick.
         if pausa || esci {
-            for a in aperti.values_mut() {
-                let _ = a.mostra(&Mostra::Profilo);
+            for a in aperti.values_mut().filter(|a| !a.mai_toccato()) {
+                let _ = a.mostra(&Mostra::Profilo, ferma);
             }
             aperti.clear();
             condiviso.lock().unwrap().joystick.clear();
@@ -168,14 +221,17 @@ fn lavora(condiviso: &Condiviso) {
             let errore = cerca(&mut api, &mut aperti);
             let mut s = condiviso.lock().unwrap();
             s.errore_led = errore;
-            s.joystick = aperti.values().map(|a| Joystick { pid: a.pid, nome: a.nome.clone() }).collect();
+            s.joystick = aperti.values().map(|a| Joystick { pid: a.pid, nome: a.nome.clone(), ursa: a.ursa.is_some() }).collect();
             s.joystick.sort_by(|a, b| (&a.nome, a.pid).cmp(&(&b.nome, b.pid)));
         }
 
         let mut errore = None;
         aperti.retain(|_, a| {
-            let m = if esclusi.contains(&a.pid) { &Mostra::Profilo } else { &mostra };
-            let esito = a.mostra(m);
+            let esito = match esclusi.contains(&a.pid) {
+                true if a.mai_toccato() => Ok(()),
+                true => a.mostra(&Mostra::Profilo, ferma),
+                false => a.mostra(&mostra, ursa),
+            };
             if let Err(e) = &esito {
                 errore = Some(format!("{}: {e}", a.nome));
             }
@@ -188,22 +244,38 @@ fn lavora(condiviso: &Condiviso) {
     }
 }
 
-/// Apre i joystick appena collegati e dimentica quelli staccati. Guarda solo i dispositivi VIRPIL.
+/// Apre i joystick appena collegati e dimentica quelli staccati. Guarda solo VIRPIL e WINWING.
 fn cerca(api: &mut HidApi, aperti: &mut HashMap<CString, Aperto>) -> Option<String> {
-    if let Err(e) = api.reset_devices().and_then(|()| api.add_devices(VIRPIL, 0)) {
+    if let Err(e) = api
+        .reset_devices()
+        .and_then(|()| api.add_devices(VIRPIL, 0))
+        .and_then(|()| api.add_devices(WINWING, 0)) {
         return Some(format!("Ricerca dei joystick: {e}"));
     }
-    let trovati: Vec<_> = api.device_list().filter(|d| d.usage_page() == PAGINA_CONFIGURAZIONE).collect();
+    let trovati: Vec<_> = api
+        .device_list()
+        .filter(|d| match d.vendor_id() {
+            VIRPIL => d.usage_page() == PAGINA_CONFIGURAZIONE,
+            // Qui i comandi passano dalla stessa interfaccia degli assi: pagina 1, uso 4 (joystick).
+            _ => (d.usage_page(), d.usage()) == (1, 4) && ursa::riconosci(d.product_id(), d.product_string().unwrap_or("")),
+        })
+        .collect();
     aperti.retain(|p, _| trovati.iter().any(|d| d.path() == p.as_c_str()));
     let mut errore = None;
     for d in trovati {
         if aperti.contains_key(d.path()) {
             continue;
         }
-        let nome = d.product_string().unwrap_or("VIRPIL").trim().to_string();
+        let ursa = (d.vendor_id() == WINWING).then_some(None);
+        let nome = d.product_string().map_or("", str::trim);
+        let nome = match nome {
+            "" if ursa.is_some() => "Ursa Minor".to_string(),
+            "" => "VIRPIL".to_string(),
+            n => n.to_string(),
+        };
         match d.open_device(api) {
             Ok(hid) => {
-                aperti.insert(d.path().to_owned(), Aperto { pid: d.product_id(), nome, hid, mostra: None });
+                aperti.insert(d.path().to_owned(), Aperto { pid: d.product_id(), nome, hid, mostra: None, ursa });
             }
             Err(e) => errore = Some(format!("{nome}: {e}")),
         }
@@ -228,9 +300,44 @@ mod prove {
     }
 
     #[test]
+    fn la_vibrazione_parte_e_si_ferma() {
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        let mut r = crate::config::regole_di_partenza().remove(1);
+        (r.vibrazione, r.forza) = (Vibrazione::Colpo, 100);
+
+        // Un colpo dura il suo tempo anche se la regola finisce prima, e non si ripete.
+        let mut c = Corso::nuovo(t);
+        assert_eq!(c.ursa(40, t), Ursa { luce: 102, vibra: 0 });
+        c.segui(Some(r.clone()), t);
+        assert_eq!(c.ursa(40, ms(10)).vibra, 255);
+        c.segui(None, ms(100));
+        assert_eq!(c.ursa(40, ms(300)), Ursa { luce: 102, vibra: 255 });
+        assert_eq!(c.ursa(40, ms(450)).vibra, 0);
+        c.segui(Some(r.clone()), ms(500));
+        assert_eq!(c.ursa(40, ms(5000)).vibra, 0);
+        // Cambiare la forza dall'editor non fa ripartire il colpo.
+        c.segui(Some(Regola { forza: 30, ..r.clone() }), ms(5000));
+        assert_eq!(c.ursa(40, ms(5010)).vibra, 0);
+
+        // A impulsi finché dura, poi più niente.
+        r.vibrazione = Vibrazione::Impulsi;
+        let mut c = Corso::nuovo(t);
+        c.segui(Some(r.clone()), t);
+        let vibra: Vec<u8> = [10, 410, 810, 1210].map(|n| c.ursa(40, ms(n)).vibra).to_vec();
+        assert_eq!(vibra, [255, 0, 255, 0]);
+        c.segui(None, ms(1700));
+        assert_eq!(c.ursa(40, ms(1701)).vibra, 0);
+
+        r.vibrazione = Vibrazione::No;
+        c.segui(Some(r), ms(1800));
+        assert_eq!(c.ursa(40, ms(1810)).vibra, 0);
+    }
+
+    #[test]
     fn il_lampeggio_alterna_i_due_colori() {
         let mut r = crate::config::regole_di_partenza().remove(1);
-        r.effetto = Effetto::Lento;
+        r.effetto = crate::config::Effetto::Lento;
         assert_eq!(colore_adesso(&r, Duration::from_millis(100)), r.colore);
         assert_eq!(colore_adesso(&r, Duration::from_millis(600)), r.alterna);
         assert_eq!(colore_adesso(&r, Duration::from_millis(1100)), r.colore);

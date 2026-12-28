@@ -3,6 +3,9 @@
 Cambia il colore dei LED dei joystick VIRPIL in base a quello che succede in Star Citizen: scudi bassi, missile in arrivo,
 viaggio quantum, morte e altre 26 situazioni. Il resto del tempo restano i tuoi colori.
 
+Funziona anche con i WINWING (WINCTRL) **Ursa Minor**: hanno solo una luce bianca, che cambia intensità e lampeggia, ma in più
+possono vibrare.
+
 ![La finestra di Luci VIRPIL](assets/schermata.png)
 
 Sviluppato da **MrRevo**. Gratuito.
@@ -12,7 +15,8 @@ Sviluppato da **MrRevo**. Gratuito.
 1. Scarica `luci-virpil.exe` dall'[ultima release](https://github.com/MrRevotv/luci-virpil/releases/latest) e mettilo in una
    cartella tua (non in `Programmi`, dove non potrebbe aggiornarsi). Non c'è niente da installare.
 2. In Star Citizen attiva **Game Telemetry**: Opzioni, Comms, FOIP, VR & Head Tracking.
-3. Apri Luci VIRPIL, vai in **Joystick** e premi **Cerca i miei LED**.
+3. Apri Luci VIRPIL e vai in **Joystick**. Con un VIRPIL premi **Cerca i miei LED**, con un Ursa Minor premi
+   **Prova luce e vibrazione**.
 
 L'exe non è firmato, quindi al primo avvio Windows può mostrare un avviso di SmartScreen.
 
@@ -20,6 +24,8 @@ L'exe non è firmato, quindi al primo avvio Windows può mostrare un avviso di S
 
 - **Colori**: per ogni situazione scegli colore, lampeggio e soglia. Se ne succedono più insieme vince quella più in alto:
   l'ordine si cambia trascinando le righe.
+- **Vibrazione** (solo Ursa Minor): in **Colori**, per ogni situazione, un colpo solo oppure a impulsi finché dura. Di partenza
+  è spenta.
 - **Pausa**: lascia liberi i joystick. Usala prima di aprire il configuratore VIRPIL.
 - **Simulatore** (in Impostazioni): fa succedere le cose senza giocare, per provare i colori.
 - **Aggiornamenti**: le versioni nuove si scaricano da sole e partono al riavvio successivo. Si può disattivare.
@@ -34,7 +40,9 @@ L'exe non è firmato, quindi al primo avvio Windows può mostrare un avviso di S
 ## Limiti
 
 - Solo Windows. Provato con due basi VPC MongoosT-50CM3; altri dispositivi VIRPIL dovrebbero funzionare, ma non sono provati.
-- I LED hanno 4 livelli per canale, cioè 64 colori.
+- Gli Ursa Minor (Airline, Fighter e Space) sono supportati in base a formati documentati da altri, non ancora provati con questo
+  programma. Uscendo la luce resta all'intensità scelta in **Joystick**; SimAppPro aperto insieme può cambiarla.
+- I LED VIRPIL hanno 4 livelli per canale, cioè 64 colori.
 - La telemetria può cambiare con una patch del gioco.
 
 Problemi, domande e privacy: [apri una segnalazione](https://github.com/MrRevotv/luci-virpil/issues).
@@ -48,14 +56,14 @@ strumenti C++ di Visual Studio.
 |---|---|
 | `src/config.rs` | impostazioni e regole di partenza |
 | `src/regole.rs` | dai dati del gioco alla regola da mostrare |
-| `src/led.rs` | pacchetti USB verso i joystick |
+| `src/led.rs`, `src/ursa.rs` | pacchetti USB verso i joystick VIRPIL e Ursa Minor |
 | `src/telemetria.rs` | collegamento al gioco, lettura della passphrase |
 | `src/aggiornamento.rs` | aggiornamento dalle release di GitHub |
 | `src/finestra.rs`, `src/stile.rs` | interfaccia |
 | `src/simulatore.rs` | finto Star Citizen con i pulsanti (porta 2943) |
 | `proto/` | schema della telemetria (Star Citizen SDK 5.0.4) |
 
-Per pubblicare una versione: aggiorna `version` in `Cargo.toml`, fai il commit e invia un tag uguale, per esempio `v1.0.1`.
+Per pubblicare una versione: aggiorna `version` in `Cargo.toml`, fai il commit e invia un tag uguale, per esempio `v1.2.0`.
 GitHub Actions prova, compila e pubblica; i programmi già installati si aggiornano da soli.
 
 ## Crediti e licenze
@@ -63,8 +71,10 @@ GitHub Actions prova, compila e pubblica; i programmi già installati si aggiorn
 - Schema della telemetria: [Star Citizen SDK](https://github.com/cig-oss/starcitizen-sdk), con la
   [sua licenza](proto/LICENSE-StarCitizen-SDK.txt) (solo uso non commerciale).
 - Formato dei pacchetti LED: documentato da [Virpil-Communicator](https://github.com/charliefoxtwo/Virpil-Communicator).
+- Comandi degli Ursa Minor: documentati da [winctrl-xplane-plugin](https://github.com/rswilem/winctrl-xplane-plugin),
+  [ursa-minor-ffb](https://github.com/rtroncoso/ursa-minor-ffb) e [WinctrlConfig](https://github.com/f3nr1l/WinctrlConfig).
 - Caratteri [Barlow](https://github.com/jpt/barlow) ([OFL](assets/OFL-Barlow.txt)), icone [Phosphor](https://phosphoricons.com).
 - Librerie Rust: vedi [LICENZE-TERZE-PARTI.txt](LICENZE-TERZE-PARTI.txt).
 
 This project is unofficial and independent. It is neither endorsed nor supported by Roberts Space Industries or Cloud
-Imperium Games. Non è collegato nemmeno a VIRPIL Controls. I nomi citati sono marchi dei rispettivi proprietari.
+Imperium Games. Non è collegato nemmeno a VIRPIL Controls o WINWING. I nomi citati sono marchi dei rispettivi proprietari.
