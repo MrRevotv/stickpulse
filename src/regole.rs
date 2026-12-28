@@ -1,0 +1,253 @@
+//! Dai dati del gioco alla regola da mostrare.
+use crate::config::{Condizione, Condizione::*, Regola};
+use crate::sc::{self, TelemetryStreamResponse as Frame};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
+
+use sc::vehicle_annunciator::AnnunciatorState as Spia;
+
+/// Ricorda quello che un singolo frame non dice: i colpi presi e da quanto è finita una condizione.
+#[derive(Default)]
+pub struct Motore {
+    /// Nome della nave, scudi (se affidabili), scafo dell'ultimo frame.
+    prima: Option<(String, Option<f32>, Option<f32>)>,
+    viste: HashMap<Condizione, Instant>,
+}
+
+impl Motore {
+    /// Da chiamare a ogni frame: trova gli eventi istantanei.
+    pub fn processa(&mut self, f: &Frame, ora: Instant) {
+        use sc::game_event::GameEventType as E;
+        let morto = f.events.iter().flat_map(|e| &e.events);
+        if morto.into_iter().any(|e| matches!(e.r#type(), E::ActorDead | E::ActorDowned)) {
+            self.viste.insert(Morto, ora);
+        }
+
+        let adesso = nave(f).map(|n| (n.name.clone(), scudi(n), n.health));
+        if let (Some(p), Some(a)) = (&self.prima, &adesso)
+            && p.0 == a.0
+        {
+            let sceso = |p: Option<f32>, a: Option<f32>, di: f32| matches!((p, a), (Some(p), Some(a)) if p - a > di);
+            if sceso(p.1, a.1, 0.005) || sceso(p.2, a.2, 0.0005) {
+                self.viste.insert(Colpito, ora);
+            }
+        }
+        self.prima = adesso;
+    }
+
+    /// La posizione della prima regola attiva che vale adesso.
+    pub fn scegli(&mut self, f: &Frame, regole: &[Regola], ora: Instant) -> Option<usize> {
+        let mut scelta = None;
+        for (i, r) in regole.iter().enumerate().filter(|(_, r)| r.attiva) {
+            let vale = vera(r.quando, f, r.soglia);
+            if vale {
+                self.viste.insert(r.quando, ora);
+            }
+            // Un minimo serve agli eventi istantanei, che altrimenti non si vedrebbero.
+            let resta = Duration::from_secs_f32(r.durata.clamp(0.0, 60.0));
+            let da_poco = |t: &Instant| ora.saturating_duration_since(*t) < resta.max(Duration::from_millis(100));
+            let minimo = matches!(r.quando, Morto | Colpito) || !resta.is_zero();
+            if scelta.is_none() && (vale || minimo && self.viste.get(&r.quando).is_some_and(da_poco)) {
+                scelta = Some(i);
+            }
+        }
+        scelta
+    }
+}
+
+/// False nei menu e durante i caricamenti.
+pub fn in_gioco(f: &Frame) -> bool {
+    f.game.as_ref().is_none_or(|g| matches!(g.state(), sc::GameState::InGame | sc::GameState::Unspecified))
+}
+
+pub fn nave(f: &Frame) -> Option<&sc::VehicleState> {
+    f.vehicle.as_ref()?.state.as_ref()
+}
+
+fn a_terra(n: &sc::VehicleState) -> bool {
+    n.flight.as_ref().and_then(|v| v.state.as_ref()).is_some_and(|s| s.is_landed)
+}
+
+fn strumenti(n: &sc::VehicleState) -> Option<&sc::VehicleFlightInstruments> {
+    n.flight.as_ref()?.instruments.as_ref()
+}
+
+/// Il livello degli scudi, solo quando ha senso guardarlo: in NAV o spenti vale 0 senza che sia un problema.
+pub fn scudi(n: &sc::VehicleState) -> Option<f32> {
+    let spenti = n.power.as_ref().is_some_and(|p| !p.shield_generators);
+    let non_pronti = n
+        .master_mode
+        .as_ref()
+        .is_some_and(|m| m.mode() == sc::VehicleMasterMode::Navigation || !m.spooled);
+    if spenti || non_pronti || a_terra(n) {
+        return None;
+    }
+    n.shields.as_ref().map(|s| s.level)
+}
+
+fn allarme(s: Spia) -> bool {
+    grave(s) || matches!(s, Spia::MinorOn | Spia::MinorFlashing)
+}
+
+fn grave(s: Spia) -> bool {
+    matches!(s, Spia::MajorOn | Spia::MajorFlashing)
+}
+
+fn sotto(g: Option<&sc::Gauge>, percento: f32) -> bool {
+    g.is_some_and(|g| g.max > 0.0 && g.current / g.max * 100.0 < percento)
+}
+
+/// Se la condizione è vera in questo frame.
+pub fn vera(c: Condizione, f: &Frame, soglia: f32) -> bool {
+    let attore = f.actor.as_ref();
+    let vitali = attore.and_then(|a| a.vitals.as_ref());
+    let stato = attore.and_then(|a| a.state.as_ref());
+
+    // Prima quello che riguarda il personaggio…
+    match c {
+        Morto => return vitali.and_then(|v| v.health.as_ref()).is_some_and(|g| g.max > 0.0 && g.current <= 0.0),
+        SaluteBassa => return vitali.is_some_and(|v| sotto(v.health.as_ref(), soglia)),
+        OssigenoBasso => return vitali.is_some_and(|v| sotto(v.oxygen.as_ref(), soglia)),
+        Ricercato => return stato.is_some_and(|s| s.crime_stat > 0),
+        Eva => return stato.is_some_and(|s| s.locomotion() == sc::ActorLocomotionState::Eva),
+        Armistizio => return stato.and_then(|s| s.location.as_ref()).is_some_and(|l| l.armistice_zone),
+        Torretta => return f.turret.is_some(),
+        ModoMissili | ModoMining | ModoSalvage => {
+            let voluto = match c {
+                ModoMissili => sc::ActorOperatorMode::Missile,
+                ModoMining => sc::ActorOperatorMode::Mining,
+                _ => sc::ActorOperatorMode::Salvage,
+            };
+            return stato.is_some_and(|s| s.operator_mode() == voluto);
+        }
+        _ => {}
+    }
+
+    // …poi quello che riguarda la nave.
+    let Some(n) = nave(f) else { return false };
+    let spie = n.annunciators.as_ref();
+    let strum = strumenti(n);
+    let boost = strum.and_then(|s| s.boost.as_ref());
+    let astronave = n.r#type() == sc::VehicleType::Spaceship;
+    let motori = n.power.as_ref().is_none_or(|p| p.engines);
+    let carrello = n.flight.as_ref().and_then(|v| v.state.as_ref()).map(|s| s.gear());
+    let quantum = n.quantum_travel.as_ref().map(|q| q.state());
+    let modo = n.master_mode.as_ref().map(|m| m.mode());
+    use sc::{QuantumTravelState as Q, VehicleComponentDeploymentState as D, VehicleMasterMode as M};
+
+    match c {
+        Missile => spie.is_some_and(|s| allarme(s.misl())),
+        Colpito => spie.is_some_and(|s| allarme(s.hit())),
+        Prossimita => spie.is_some_and(|s| allarme(s.prox())),
+        Avaria => spie.is_some_and(|s| [s.pwr(), s.wpn(), s.thr(), s.shld(), s.cool()].into_iter().any(grave)),
+        ScafoBasso => n.health.is_some_and(|h| h * 100.0 < soglia),
+        ScudiGiu => scudi(n).is_some_and(|l| l <= 0.01),
+        ScudiBassi => scudi(n).is_some_and(|l| l * 100.0 < soglia),
+        BoostAcceso => boost.is_some_and(|b| b.engaged),
+        BoostBasso => {
+            astronave && motori && !a_terra(n) && boost.is_some_and(|b| b.critical || b.reserves * 100.0 < soglia)
+        }
+        CarburanteBasso => astronave && strum.is_some_and(|s| s.hydrogen_fuel * 100.0 < soglia),
+        CarburanteQuantumBasso => strum.and_then(|s| s.quantum_fuel).is_some_and(|q| q * 100.0 < soglia),
+        // Il gioco ogni tanto manda picchi impossibili (visti fino a 60 G).
+        ForzaG => strum
+            .and_then(|s| s.g_meter.as_ref())
+            .is_some_and(|g| g.current > soglia && g.current < 30.0),
+        QuantumAllinea => quantum == Some(Q::Aligning),
+        QuantumViaggio => quantum == Some(Q::Traveling),
+        QuantumRaffredda => quantum == Some(Q::Cooldown),
+        CarrelloMuove => matches!(carrello, Some(D::Deploying | D::Retracting)),
+        CarrelloGiu => carrello == Some(D::Deployed),
+        Stealth => modo == Some(M::Stealth),
+        Nav => modo == Some(M::Navigation),
+        Scm => modo == Some(M::Scm),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod prove {
+    use super::*;
+    use crate::config::regole_di_partenza;
+
+    fn volo(scudo: f32, scafo: f32) -> Frame {
+        Frame {
+            vehicle: Some(sc::VehicleFrame {
+                state: Some(sc::VehicleState {
+                    name: "prova".into(),
+                    r#type: sc::VehicleType::Spaceship as i32,
+                    health: Some(scafo),
+                    shields: Some(sc::VehicleShields { level: scudo, faces: vec![] }),
+                    power: Some(sc::VehiclePowerState { shield_generators: true, engines: true, ..Default::default() }),
+                    master_mode: Some(sc::VehicleMasterModeState { mode: sc::VehicleMasterMode::Scm as i32, spooled: true }),
+                    flight: Some(sc::VehicleFlight {
+                        instruments: Some(sc::VehicleFlightInstruments {
+                            hydrogen_fuel: 1.0,
+                            boost: Some(sc::VehicleThrusterBoost { reserves: 1.0, ..Default::default() }),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn passo(m: &mut Motore, f: &Frame, t: Instant) -> Option<Condizione> {
+        let r = regole_di_partenza();
+        m.processa(f, t);
+        m.scegli(f, &r, t).map(|i| r[i].quando)
+    }
+
+    #[test]
+    fn volo_tranquillo_resta_standard() {
+        assert_eq!(passo(&mut Motore::default(), &volo(1.0, 1.0), Instant::now()), None);
+        assert_eq!(passo(&mut Motore::default(), &Frame::default(), Instant::now()), None);
+    }
+
+    #[test]
+    fn un_colpo_lampeggia_e_poi_passa() {
+        let (mut m, t) = (Motore::default(), Instant::now());
+        passo(&mut m, &volo(1.0, 1.0), t);
+        assert_eq!(passo(&mut m, &volo(0.9, 1.0), t), Some(Colpito));
+        assert_eq!(passo(&mut m, &volo(0.9, 1.0), t + Duration::from_millis(150)), Some(Colpito));
+        assert_eq!(passo(&mut m, &volo(0.9, 1.0), t + Duration::from_millis(400)), None);
+    }
+
+    #[test]
+    fn gli_scudi_spenti_in_nav_non_allarmano() {
+        let (mut m, t) = (Motore::default(), Instant::now());
+        passo(&mut m, &volo(1.0, 1.0), t);
+        let mut f = volo(0.0, 1.0);
+        let n = f.vehicle.as_mut().unwrap().state.as_mut().unwrap();
+        n.master_mode.as_mut().unwrap().mode = sc::VehicleMasterMode::Navigation as i32;
+        assert_eq!(passo(&mut m, &f, t), None);
+    }
+
+    #[test]
+    fn vince_la_prima_della_lista() {
+        let (mut m, t) = (Motore::default(), Instant::now());
+        assert_eq!(passo(&mut m, &volo(0.0, 0.2), t), Some(ScafoBasso));
+        assert_eq!(passo(&mut m, &volo(0.0, 1.0), t), Some(ScudiGiu));
+        assert_eq!(passo(&mut m, &volo(0.2, 1.0), t), Some(ScudiBassi));
+        let mut f = volo(0.2, 0.2);
+        f.vehicle.as_mut().unwrap().state.as_mut().unwrap().annunciators =
+            Some(sc::VehicleAnnunciator { misl: Spia::MajorFlashing as i32, ..Default::default() });
+        assert_eq!(passo(&mut m, &f, t), Some(Missile));
+    }
+
+    #[test]
+    fn la_morte_arriva_da_evento_o_salute() {
+        let t = Instant::now();
+        let evento = sc::GameEvent { r#type: sc::game_event::GameEventType::ActorDead as i32 };
+        let f = Frame { events: Some(sc::EventsFrame { events: vec![evento] }), ..Default::default() };
+        assert_eq!(passo(&mut Motore::default(), &f, t), Some(Morto));
+        let vitals = sc::ActorVitals { health: Some(sc::Gauge { current: 0.0, max: 100.0 }), ..Default::default() };
+        let f = Frame { actor: Some(sc::ActorFrame { vitals: Some(vitals), ..Default::default() }), ..Default::default() };
+        assert_eq!(passo(&mut Motore::default(), &f, t), Some(Morto));
+    }
+}
