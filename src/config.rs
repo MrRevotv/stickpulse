@@ -1,6 +1,6 @@
-//! Le impostazioni dell'utente, salvate in %APPDATA%\LuciVirpil\config.json.
+//! Le impostazioni dell'utente, salvate in %APPDATA%\StickPulse\config.json.
 use serde::{Deserialize, Serialize};
-use std::{fs, io, path::PathBuf, time::Duration};
+use std::{fs, io, path::{Path, PathBuf}, time::Duration};
 
 /// Un colore come lo capiscono i joystick: ogni canale va da 0 (spento) a 3 (massimo).
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -282,13 +282,30 @@ pub fn regole_di_partenza() -> Vec<Regola> {
 
 impl Config {
     fn file() -> PathBuf {
+        Self::dentro("StickPulse")
+    }
+
+    fn dentro(cartella: &str) -> PathBuf {
         let base = std::env::var_os("APPDATA").map_or_else(|| PathBuf::from("."), PathBuf::from);
-        base.join("LuciVirpil").join("config.json")
+        base.join(cartella).join("config.json")
     }
 
     /// Le impostazioni salvate e, se c'è stato un problema, che cosa dire all'utente.
     pub fn carica() -> (Config, Option<String>) {
-        let file = Self::file();
+        Self::leggi(Self::file(), &Self::dentro("LuciVirpil"))
+    }
+
+    fn leggi(file: PathBuf, col_vecchio_nome: &Path) -> (Config, Option<String>) {
+        // Fino alla 1.1.1 il programma si chiamava Luci VIRPIL: le scelte di allora valgono ancora.
+        if !file.exists()
+            && col_vecchio_nome.exists()
+            && let Some(cartella) = file.parent()
+        {
+            let copiato = fs::create_dir_all(cartella).and_then(|()| fs::copy(col_vecchio_nome, &file));
+            if let Err(e) = copiato {
+                return (Config::default(), Some(format!("Impostazioni di Luci VIRPIL non copiate: {e}")));
+            }
+        }
         let testo = match fs::read_to_string(&file) {
             Ok(t) => t,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return (Config::default(), None),
@@ -339,6 +356,23 @@ impl Config {
 #[cfg(test)]
 mod prove {
     use super::*;
+
+    #[test]
+    fn le_scelte_seguono_il_nome_nuovo() {
+        let base = std::env::temp_dir().join(format!("stickpulse-nome-{}", std::process::id()));
+        let (nuovo, vecchio) = (base.join("StickPulse").join("config.json"), base.join("LuciVirpil").join("config.json"));
+        assert_eq!(Config::leggi(nuovo.clone(), &vecchio).0, Config::default());
+        assert!(!nuovo.exists());
+        fs::create_dir_all(vecchio.parent().unwrap()).unwrap();
+        let mie = |luce_ursa| Config { luce_ursa, ..Default::default() };
+        fs::write(&vecchio, serde_json::to_string(&mie(77)).unwrap()).unwrap();
+        assert_eq!(Config::leggi(nuovo.clone(), &vecchio), (mie(77), None));
+        // Dalla seconda volta conta solo il file nuovo.
+        fs::write(&nuovo, serde_json::to_string(&mie(5)).unwrap()).unwrap();
+        assert_eq!(Config::leggi(nuovo, &vecchio), (mie(5), None));
+        assert!(vecchio.exists());
+        fs::remove_dir_all(base).unwrap();
+    }
 
     /// Un file salvato prima della vibrazione deve tenere tutte le scelte.
     #[test]

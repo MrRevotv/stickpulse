@@ -27,5 +27,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "Luci VIRPIL ${GITHUB_REF_NAME#v}" \
-            target/release/luci-virpil.exe LICENZE-TERZE-PARTI.txt proto/LICENSE-StarCitizen-SDK.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "StickPulse ${GITHUB_REF_NAME#v}" \
+            target/release/stickpulse.exe LICENZE-TERZE-PARTI.txt proto/LICENSE-StarCitizen-SDK.txt

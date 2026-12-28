@@ -1,4 +1,4 @@
-Luci VIRPIL contiene queste librerie, ciascuna con la propria licenza.
+StickPulse contiene queste librerie, ciascuna con la propria licenza.
 
 Senza un testo di licenza nel pacchetto (vale quella indicata):
 accesskit 0.25.2 (MIT OR Apache-2.0)  https://github.com/AccessKit/accesskit
@@ -6710,6 +6710,9 @@ insights.
 ==============================================================================
 windows-link 0.2.1 (MIT OR Apache-2.0)
 windows-link 0.101.0 (MIT OR Apache-2.0)
+windows-registry 0.101.0 (MIT OR Apache-2.0)
+windows-result 0.101.0 (MIT OR Apache-2.0)
+windows-strings 0.101.0 (MIT OR Apache-2.0)
 windows-sys 0.52.0 (MIT OR Apache-2.0)
 windows-sys 0.61.2 (MIT OR Apache-2.0)
 windows-targets 0.52.6 (MIT OR Apache-2.0)
@@ -6920,6 +6923,9 @@ Apache License
 ==============================================================================
 windows-link 0.2.1 (MIT OR Apache-2.0)
 windows-link 0.101.0 (MIT OR Apache-2.0)
+windows-registry 0.101.0 (MIT OR Apache-2.0)
+windows-result 0.101.0 (MIT OR Apache-2.0)
+windows-strings 0.101.0 (MIT OR Apache-2.0)
 windows-sys 0.52.0 (MIT OR Apache-2.0)
 windows-sys 0.61.2 (MIT OR Apache-2.0)
 windows-targets 0.52.6 (MIT OR Apache-2.0)

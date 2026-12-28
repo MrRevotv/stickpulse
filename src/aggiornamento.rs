@@ -18,8 +18,10 @@ use ureq::{
 pub const VERSIONE: &str = env!("CARGO_PKG_VERSION");
 pub const AUTORE: &str = env!("CARGO_PKG_AUTHORS");
 pub const PAGINA: &str = env!("CARGO_PKG_REPOSITORY");
-const FILE: &str = "luci-virpil.exe";
+const FILE: &str = "stickpulse.exe";
 const OGNI: Duration = Duration::from_secs(6 * 3600);
+/// All'accensione del PC spesso la rete non c'è ancora.
+const DOPO_UN_ERRORE: Duration = Duration::from_secs(5 * 60);
 const MASSIMO: u64 = 200 * 1024 * 1024;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -60,7 +62,8 @@ impl Fonte {
     fn github() -> Fonte {
         Fonte {
             api: PAGINA.replace("https://github.com/", "https://api.github.com/repos/") + "/releases/latest",
-            scarichi: format!("{PAGINA}/releases/download/"),
+            // Tutto quello che è dell'autore: così il repository può cambiare nome.
+            scarichi: PAGINA.rsplit_once('/').map_or(PAGINA, |p| p.0).to_string() + "/",
         }
     }
 }
@@ -87,6 +90,9 @@ pub fn avvia(condiviso: Condiviso, exe: PathBuf) {
                 let installa = da_solo || matches!(condiviso.lock().unwrap().aggiornamento, Fase::Disponibile(_));
                 di(Fase::Cerco);
                 let esito = giro(&agente, &fonte, VERSIONE, &exe, installa, &di);
+                if esito.is_err() {
+                    prossima = Instant::now() + DOPO_UN_ERRORE;
+                }
                 di(esito.unwrap_or_else(Fase::Errore));
             }
             thread::sleep(Duration::from_millis(300));
@@ -107,7 +113,7 @@ fn agente(solo_https: bool) -> Agent {
 }
 
 fn scarica(agente: &Agent, url: &str, massimo: u64) -> Result<Vec<u8>, ureq::Error> {
-    let mut r = agente.get(url).header("User-Agent", "luci-virpil").call()?;
+    let mut r = agente.get(url).header("User-Agent", "stickpulse").call()?;
     r.body_mut().with_config().limit(massimo).read_to_vec()
 }
 
@@ -204,7 +210,7 @@ mod prove {
                 c.write_all(&corpo).unwrap();
             }
         });
-        let nome = format!("luci-virpil-prova-{}-{base}", std::process::id()).replace([':', '/'], "_");
+        let nome = format!("stickpulse-prova-{}-{base}", std::process::id()).replace([':', '/'], "_");
         let cartella = std::env::temp_dir().join(nome);
         fs::create_dir_all(&cartella).unwrap();
         let exe = cartella.join(FILE);
@@ -240,7 +246,7 @@ mod prove {
     #[test]
     fn gli_indirizzi_sono_quelli_di_github() {
         let f = Fonte::github();
-        assert_eq!(f.api, "https://api.github.com/repos/MrRevotv/luci-virpil/releases/latest");
-        assert_eq!(f.scarichi, "https://github.com/MrRevotv/luci-virpil/releases/download/");
+        assert_eq!(f.api, "https://api.github.com/repos/MrRevotv/stickpulse/releases/latest");
+        assert_eq!(f.scarichi, "https://github.com/MrRevotv/");
     }
 }

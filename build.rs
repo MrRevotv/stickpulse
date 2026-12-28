@@ -10,8 +10,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::var("CARGO_CFG_TARGET_OS")? == "windows" {
         winresource::WindowsResource::new()
             .set_icon("assets/icona.ico")
-            .set("ProductName", "Luci VIRPIL")
-            .set("FileDescription", "Luci VIRPIL")
+            .set("ProductName", "StickPulse")
+            .set("FileDescription", "StickPulse")
             .set("CompanyName", "MrRevo")
             .set("LegalCopyright", "MrRevo")
             .compile()?;

@@ -2,6 +2,7 @@
 use crate::{
     Condiviso, Gioco, Joystick,
     aggiornamento::{AUTORE, Fase, PAGINA, VERSIONE},
+    avvio::AVVIO,
     config::{Colore, Condizione, Config, Effetto, Led, Regola, SPENTO, Scheda, Vibrazione, regole_di_partenza},
     led::colore_adesso,
     regole, sc,
@@ -12,7 +13,10 @@ use eframe::egui::{
     ScrollArea, Sense, Slider, Stroke, StrokeKind, TextStyle, Ui, Vec2, ViewportBuilder, pos2, vec2,
 };
 use egui_phosphor::regular as segni;
-use std::time::{Duration, Instant};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 const DURATA_PROVA: Duration = Duration::from_secs(3);
 
@@ -43,6 +47,8 @@ struct Finestra {
     config: Config,
     avviso: Option<(Color32, String)>,
     pagina: Pagina,
+    exe: PathBuf,
+    con_windows: bool,
     /// La regola aperta nell'editor, None = il colore standard.
     scelta: Option<Condizione>,
     /// A che punto è la ricerca guidata dei LED.
@@ -52,11 +58,18 @@ struct Finestra {
     inizio: Instant,
 }
 
-pub fn apri(condiviso: Condiviso, mut config: Config, errore: Option<String>) -> eframe::Result {
+pub fn apri(
+    condiviso: Condiviso,
+    mut config: Config,
+    errore: Option<String>,
+    exe: PathBuf,
+    ridotto: bool,
+) -> eframe::Result {
     let opzioni = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_inner_size([1120.0, 780.0])
             .with_min_inner_size([960.0, 600.0])
+            .with_active(!ridotto)
             .with_icon(stile::icona()),
         ..Default::default()
     };
@@ -64,22 +77,29 @@ pub fn apri(condiviso: Condiviso, mut config: Config, errore: Option<String>) ->
     let mut da_salvare = None;
     if config.ultima_versione != VERSIONE {
         if !config.ultima_versione.is_empty() && avviso.is_none() {
-            avviso = Some((VERDE, format!("Aggiornato alla versione {VERSIONE}")));
+            let rinominato = ["1.0.", "1.1."].iter().any(|v| config.ultima_versione.starts_with(v));
+            let nome = if rinominato { ". Luci VIRPIL adesso si chiama StickPulse" } else { "" };
+            avviso = Some((VERDE, format!("Aggiornato alla versione {VERSIONE}{nome}")));
         }
         config.ultima_versione = VERSIONE.into();
         da_salvare = Some(Instant::now());
     }
     let scelta = config.regole.iter().find(|r| r.attiva).map(|r| r.quando);
     eframe::run_native(
-        "Luci VIRPIL",
+        "StickPulse",
         opzioni,
         Box::new(move |cc| {
             stile::applica(&cc.egui_ctx);
+            if ridotto {
+                cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
             Ok(Box::new(Finestra {
                 condiviso,
                 config,
                 avviso,
                 pagina: Pagina::Colori,
+                exe,
+                con_windows: AVVIO.attivo(),
                 scelta,
                 ricerca: None,
                 da_salvare,
@@ -275,7 +295,7 @@ impl Finestra {
     }
 
     fn lato(&mut self, ui: &mut Ui, v: &Vista) {
-        ui.label(titolo("Luci VIRPIL", 28.0));
+        ui.label(titolo("StickPulse", 28.0));
         ui.add_space(14.0);
         let voci = [
             (Pagina::Colori, segni::PALETTE, "Colori"),
@@ -805,6 +825,17 @@ impl Finestra {
         ui.spacing_mut().item_spacing.y = 12.0;
         scheda(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.heading("Avvio");
+            let spiega = "Parte ridotto a icona quando accendi il PC e aspetta il gioco";
+            if opzione(ui, &mut self.con_windows, "Avvia con Windows", spiega) {
+                if let Err(e) = AVVIO.imposta(self.con_windows, &self.exe) {
+                    self.avviso = Some((ROSSO, format!("Avvio con Windows non cambiato: {e}")));
+                }
+                self.con_windows = AVVIO.attivo();
+            }
+        });
+        scheda(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.heading("Aggiornamenti");
             opzione(
                 ui,
@@ -877,7 +908,7 @@ impl Finestra {
         scheda(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.heading("Informazioni");
-            ui.label(format!("Luci VIRPIL {VERSIONE}, sviluppato da {AUTORE}"));
+            ui.label(format!("StickPulse {VERSIONE}, sviluppato da {AUTORE}"));
             ui.horizontal(|ui| {
                 ui.hyperlink_to(format!("{}  Progetto su GitHub", segni::GITHUB_LOGO), PAGINA);
                 ui.add_space(10.0);
@@ -972,6 +1003,8 @@ mod prove {
             config,
             avviso: None,
             pagina: Pagina::Colori,
+            exe: PathBuf::new(),
+            con_windows: false,
             scelta: None,
             ricerca: None,
             da_salvare: None,

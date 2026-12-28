@@ -1,4 +1,4 @@
-//! Un finto Star Citizen con i pulsanti, per provare Luci VIRPIL senza giocare.
+//! Un finto Star Citizen con i pulsanti, per provare StickPulse senza giocare.
 //! Ascolta su una porta sua (config::SIMULATORE), così altri programmi che leggono il gioco non lo vedono.
 //! È lo stesso exe, aperto con --simulatore.
 use crate::{
@@ -358,8 +358,8 @@ impl Finestra {
 
         match (&m.errore, m.mandato) {
             (Some(e), _) => ui.colored_label(ROSSO, e),
-            (_, Some(t)) if ora - t < Duration::from_secs(1) => ui.colored_label(VERDE, "Luci VIRPIL collegato"),
-            _ => ui.colored_label(GIALLO, "In attesa di Luci VIRPIL: aprilo, si collega da solo in pochi secondi"),
+            (_, Some(t)) if ora - t < Duration::from_secs(1) => ui.colored_label(VERDE, "StickPulse collegato"),
+            _ => ui.colored_label(GIALLO, "In attesa di StickPulse: aprilo, si collega da solo in pochi secondi"),
         };
         ui.add_space(8.0);
 
@@ -400,7 +400,7 @@ impl Finestra {
             ui.checkbox(&mut self.insieme, "più cose insieme").on_hover_text("Senza spunta, ogni pulsante parte da un volo normale");
         });
         ui.label(stile::tenue("In verde quello che sta succedendo: premilo di nuovo per tornare al volo normale."));
-        ui.label(stile::tenue("Le situazioni spente in Luci VIRPIL non cambiano colore."));
+        ui.label(stile::tenue("Le situazioni spente in StickPulse non cambiano colore."));
         ui.add_space(4.0);
         let f = m.scena.frame(ora);
         let colonne = 3;
@@ -473,7 +473,7 @@ pub fn apri() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "Simulatore Star Citizen per Luci VIRPIL",
+        "Simulatore Star Citizen per StickPulse",
         opzioni,
         Box::new(|cc| {
             stile::applica(&cc.egui_ctx);
@@ -486,7 +486,7 @@ pub fn apri() -> eframe::Result {
 mod prove {
     use super::*;
 
-    /// Ogni pulsante deve far scattare la sua regola in Luci VIRPIL, partendo da qualunque altra situazione.
+    /// Ogni pulsante deve far scattare la sua regola in StickPulse, partendo da qualunque altra situazione.
     #[test]
     fn ogni_pulsante_fa_succedere_la_sua_cosa() {
         let regole = config::regole_di_partenza();

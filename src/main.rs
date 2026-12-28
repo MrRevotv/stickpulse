@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod aggiornamento;
+mod avvio;
 mod config;
 mod finestra;
 mod led;
@@ -98,18 +99,21 @@ fn main() -> eframe::Result {
     // Si legge subito: dopo un aggiornamento il file di questo processo cambia nome.
     let exe = std::env::current_exe().unwrap_or_default();
 
-    // Due copie aperte si contenderebbero i LED.
+    // Due copie aperte si contenderebbero i LED. Il nome è quello di quando si chiamava Luci VIRPIL,
+    // così non si apre insieme a una versione vecchia.
     let blocco = std::fs::File::create(std::env::temp_dir().join("luci-virpil.lock"));
     if blocco.as_ref().is_ok_and(|f| f.try_lock().is_err()) {
         return Ok(());
     }
 
+    avvio::AVVIO.segui(&exe);
+    let ridotto = std::env::args().any(|a| a == avvio::RIDOTTO);
     let (config, avviso) = Config::carica();
     let condiviso = Stato::nuovo(config.clone());
     telemetria::avvia(condiviso.clone());
     aggiornamento::avvia(condiviso.clone(), exe.clone());
     let thread_led = led::avvia(condiviso.clone());
-    let esito = finestra::apri(condiviso.clone(), config, avviso);
+    let esito = finestra::apri(condiviso.clone(), config, avviso, exe.clone(), ridotto);
 
     // Prima di chiudere si rimettono i colori del profilo.
     let riavvia = condiviso.lock().is_ok_and(|mut s| {
