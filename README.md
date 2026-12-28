@@ -55,8 +55,8 @@ strumenti C++ di Visual Studio.
 | `src/simulatore.rs` | finto Star Citizen con i pulsanti (porta 2943) |
 | `proto/` | schema della telemetria (Star Citizen SDK 5.0.4) |
 
-Per pubblicare una versione: aggiorna `version` in `Cargo.toml`, crea una release con il tag uguale, per esempio `v1.0.1`, e
-allega `luci-virpil.exe`. I programmi già installati si aggiornano da soli.
+Per pubblicare una versione: aggiorna `version` in `Cargo.toml`, fai il commit e invia un tag uguale, per esempio `v1.0.1`.
+GitHub Actions prova, compila e pubblica; i programmi già installati si aggiornano da soli.
 
 ## Crediti e licenze
 

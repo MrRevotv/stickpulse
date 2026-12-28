@@ -1,0 +1,31 @@
+# Una release nasce da un tag vX.Y.Z uguale alla versione in Cargo.toml.
+# I programmi già installati la trovano e si aggiornano da soli.
+# Avviato a mano prova e compila soltanto, senza pubblicare.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Il tag corrisponde a Cargo.toml
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          versione=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          test "v$versione" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME, ma Cargo.toml dice $versione"; exit 1; }
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Pubblica
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "Luci VIRPIL ${GITHUB_REF_NAME#v}" \
+            target/release/luci-virpil.exe LICENZE-TERZE-PARTI.txt proto/LICENSE-StarCitizen-SDK.txt
