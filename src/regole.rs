@@ -1,5 +1,5 @@
 //! Dai dati del gioco alla regola da mostrare.
-use crate::config::{Condizione, Condizione::*, Regola};
+use crate::config::{Condizione, Condizione::*, Regola, Sistema};
 use crate::sc::{self, TelemetryStreamResponse as Frame};
 use std::{
     collections::HashMap,
@@ -13,7 +13,12 @@ use sc::vehicle_annunciator::AnnunciatorState as Spia;
 pub struct Motore {
     /// Nome della nave, scudi (se affidabili), scafo dell'ultimo frame.
     prima: Option<(String, Option<f32>, Option<f32>)>,
-    viste: HashMap<Condizione, Instant>,
+    viste: HashMap<(Condizione, u32), Instant>,
+}
+
+/// Due regole con la stessa condizione ma soglie diverse finiscono in momenti diversi.
+fn chiave(quando: Condizione, soglia: f32) -> (Condizione, u32) {
+    (quando, if quando.soglia().is_some() { soglia.to_bits() } else { 0 })
 }
 
 impl Motore {
@@ -22,7 +27,7 @@ impl Motore {
         use sc::game_event::GameEventType as E;
         let morto = f.events.iter().flat_map(|e| &e.events);
         if morto.into_iter().any(|e| matches!(e.r#type(), E::ActorDead | E::ActorDowned)) {
-            self.viste.insert(Morto, ora);
+            self.viste.insert(chiave(Morto, 0.0), ora);
         }
 
         let adesso = nave(f).map(|n| (n.name.clone(), scudi(n), n.health));
@@ -31,7 +36,7 @@ impl Motore {
         {
             let sceso = |p: Option<f32>, a: Option<f32>, di: f32| matches!((p, a), (Some(p), Some(a)) if p - a > di);
             if sceso(p.1, a.1, 0.005) || sceso(p.2, a.2, 0.0005) {
-                self.viste.insert(Colpito, ora);
+                self.viste.insert(chiave(Colpito, 0.0), ora);
             }
         }
         self.prima = adesso;
@@ -41,19 +46,26 @@ impl Motore {
     pub fn scegli(&mut self, f: &Frame, regole: &[Regola], ora: Instant) -> Option<usize> {
         let mut scelta = None;
         for (i, r) in regole.iter().enumerate().filter(|(_, r)| r.attiva) {
-            let vale = vera(r.quando, f, r.soglia);
-            if vale {
-                self.viste.insert(r.quando, ora);
-            }
-            // Un minimo serve agli eventi istantanei, che altrimenti non si vedrebbero.
-            let resta = Duration::from_secs_f32(r.durata.clamp(0.0, 60.0));
-            let da_poco = |t: &Instant| ora.saturating_duration_since(*t) < resta.max(Duration::from_millis(100));
-            let minimo = matches!(r.quando, Morto | Colpito) || !resta.is_zero();
-            if scelta.is_none() && (vale || minimo && self.viste.get(&r.quando).is_some_and(da_poco)) {
+            // Si guardano tutte, così ognuna ricorda quando è stata vera l'ultima volta.
+            if self.vale(f, r, ora) && scelta.is_none() {
                 scelta = Some(i);
             }
         }
         scelta
+    }
+
+    /// Se la regola vale adesso, o è finita da meno della sua durata.
+    pub fn vale(&mut self, f: &Frame, r: &Regola, ora: Instant) -> bool {
+        let chiave = chiave(r.quando, r.soglia);
+        if vera(r.quando, f, r.soglia) {
+            self.viste.insert(chiave, ora);
+            return true;
+        }
+        // Un minimo serve agli eventi istantanei, che altrimenti non si vedrebbero.
+        let resta = Duration::from_secs_f32(r.durata.clamp(0.0, 60.0));
+        let da_poco = |t: &Instant| ora.saturating_duration_since(*t) < resta.max(Duration::from_millis(100));
+        let minimo = matches!(r.quando, Morto | Colpito) || !resta.is_zero();
+        minimo && self.viste.get(&chiave).is_some_and(da_poco)
     }
 }
 
@@ -72,6 +84,21 @@ fn a_terra(n: &sc::VehicleState) -> bool {
 
 fn strumenti(n: &sc::VehicleState) -> Option<&sc::VehicleFlightInstruments> {
     n.flight.as_ref()?.instruments.as_ref()
+}
+
+/// Se un sistema della nave è acceso. None = il gioco non lo dice.
+/// In NAV gli scudi risultano spenti: li spegne il gioco.
+pub fn acceso(n: &sc::VehicleState, s: Sistema) -> Option<bool> {
+    let p = n.power.as_ref();
+    match s {
+        Sistema::Alimentazione => p.map(|p| p.powerplants),
+        Sistema::Motori => p.map(|p| p.engines),
+        Sistema::Scudi => p.map(|p| p.shield_generators),
+        Sistema::Armi => p.map(|p| p.weapons),
+        Sistema::Radar => p.map(|p| p.sensors),
+        Sistema::Raffreddamento => p.map(|p| p.coolers),
+        Sistema::Luci => Some(n.lights_enabled),
+    }
 }
 
 /// Il livello degli scudi, solo quando ha senso guardarlo: in NAV o spenti vale 0 senza che sia un problema.
@@ -156,6 +183,9 @@ pub fn vera(c: Condizione, f: &Frame, soglia: f32) -> bool {
 
     // …poi quello che riguarda la nave.
     let Some(n) = nave(f) else { return false };
+    if let Some((sistema, atteso)) = c.sistema() {
+        return acceso(n, sistema) == Some(atteso);
+    }
     let spie = n.annunciators.as_ref();
     let strum = strumenti(n);
     let boost = strum.and_then(|s| s.boost.as_ref());
@@ -188,6 +218,7 @@ pub fn vera(c: Condizione, f: &Frame, soglia: f32) -> bool {
         QuantumRaffredda => quantum == Some(Q::Cooldown),
         CarrelloMuove => matches!(carrello, Some(D::Deploying | D::Retracting)),
         CarrelloGiu => carrello == Some(D::Deployed),
+        CarrelloSu => carrello == Some(D::Retracted),
         Stealth => modo == Some(M::Stealth),
         Nav => modo == Some(M::Navigation),
         Scm => modo == Some(M::Scm),
@@ -254,6 +285,27 @@ mod prove {
         let n = f.vehicle.as_mut().unwrap().state.as_mut().unwrap();
         n.master_mode.as_mut().unwrap().mode = sc::VehicleMasterMode::Navigation as i32;
         assert_eq!(passo(&mut m, &f, t), None);
+    }
+
+    /// Una Constellation vera: appena seduto a terra, pronta al volo, poi in NAV.
+    #[test]
+    fn i_sistemi_accesi_e_spenti() {
+        let vere = |power: Option<sc::VehiclePowerState>| {
+            let mut f = volo(1.0, 1.0);
+            f.vehicle.as_mut().unwrap().state.as_mut().unwrap().power = power;
+            let r = regole_di_partenza();
+            let sistemi = r.iter().filter(|r| r.quando.sistema().is_some() && vera(r.quando, &f, 0.0));
+            sistemi.map(|r| r.quando).collect::<Vec<_>>()
+        };
+        let seduto = sc::VehiclePowerState { powerplants: true, coolers: true, life_support: true, ..Default::default() };
+        let nav = sc::VehiclePowerState { engines: true, weapons: true, sensors: true, ..seduto };
+        let volo_scm = sc::VehiclePowerState { shield_generators: true, shield_emitters: true, ..nav };
+        assert_eq!(vere(Some(seduto)), [AlimentazioneAccesa, MotoriSpenti, ScudiSpenti, ArmiSpente, RadarSpento, RaffreddamentoAcceso, LuciSpente]);
+        assert_eq!(vere(Some(volo_scm)), [AlimentazioneAccesa, MotoriAccesi, ScudiAccesi, ArmiAccese, RadarAcceso, RaffreddamentoAcceso, LuciSpente]);
+        assert_eq!(vere(Some(nav)), [AlimentazioneAccesa, MotoriAccesi, ScudiSpenti, ArmiAccese, RadarAcceso, RaffreddamentoAcceso, LuciSpente]);
+        // Se il gioco non lo dice non è né acceso né spento, e a piedi non c'è nessuna nave.
+        assert_eq!(vere(None), [LuciSpente]);
+        assert!(!vera(MotoriSpenti, &Frame::default(), 0.0));
     }
 
     /// Le combinazioni viste nelle registrazioni del gioco.

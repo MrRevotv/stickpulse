@@ -20,7 +20,8 @@ pub const AUTORE: &str = env!("CARGO_PKG_AUTHORS");
 pub const PAGINA: &str = env!("CARGO_PKG_REPOSITORY");
 const FILE: &str = "stickpulse.exe";
 const OGNI: Duration = Duration::from_secs(6 * 3600);
-/// All'accensione del PC spesso la rete non c'è ancora.
+/// All'accensione del PC spesso la rete non c'è ancora. Vale solo finché non si è scaricato niente:
+/// un problema dopo si ripeterebbe uguale, riscaricando tutto ogni volta.
 const DOPO_UN_ERRORE: Duration = Duration::from_secs(5 * 60);
 const MASSIMO: u64 = 200 * 1024 * 1024;
 
@@ -90,7 +91,7 @@ pub fn avvia(condiviso: Condiviso, exe: PathBuf) {
                 let installa = da_solo || matches!(condiviso.lock().unwrap().aggiornamento, Fase::Disponibile(_));
                 di(Fase::Cerco);
                 let esito = giro(&agente, &fonte, VERSIONE, &exe, installa, &di);
-                if esito.is_err() {
+                if esito.is_err() && condiviso.lock().unwrap().aggiornamento == Fase::Cerco {
                     prossima = Instant::now() + DOPO_UN_ERRORE;
                 }
                 di(esito.unwrap_or_else(Fase::Errore));
@@ -148,6 +149,10 @@ fn giro(
     }
     let atteso = file.digest.as_deref().and_then(|d| d.strip_prefix("sha256:"));
     let atteso = atteso.ok_or("GitHub non dà l'impronta del file, non lo installo")?;
+    // Se nella cartella del programma non si può scrivere, meglio saperlo prima di scaricare.
+    let prova = accanto(exe, "nuovo");
+    let scritto = fs::write(&prova, "").and_then(|()| fs::remove_file(&prova));
+    scritto.map_err(|e| format!("Non posso scrivere accanto al programma: {e}"))?;
     di(Fase::Scarico(nuova.clone()));
     let dati = scarica(agente, &file.browser_download_url, MASSIMO).map_err(|e| format!("Download non riuscito: {e}"))?;
     let impronta: String = Sha256::digest(&dati).iter().map(|b| format!("{b:02x}")).collect();
@@ -241,6 +246,25 @@ mod prove {
         let (esito, exe) = prova("v1.1.0", Some("00ff"), true);
         assert!(esito.unwrap_err().contains("rovinato"));
         assert_eq!(exe, b"vecchia");
+    }
+
+    /// Dove non si può scrivere non si comincia nemmeno a scaricare.
+    #[test]
+    fn senza_permesso_non_scarica() {
+        let ascolto = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", ascolto.local_addr().unwrap());
+        let json = serde_json::json!({ "tag_name": "v2.0.0", "assets": [
+            { "name": FILE, "browser_download_url": format!("{base}/x"), "digest": "sha256:00" }] });
+        thread::spawn(move || {
+            let (mut c, _) = ascolto.accept().unwrap();
+            let _ = c.read(&mut [0; 2048]).unwrap();
+            let corpo = json.to_string();
+            write!(c, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}", corpo.len()).unwrap();
+        });
+        let fonte = Fonte { api: format!("{base}/api"), scarichi: base };
+        let exe = std::env::temp_dir().join("stickpulse-cartella-che-non-c-e").join(FILE);
+        let esito = giro(&agente(false), &fonte, "1.0.0", &exe, true, &|f| panic!("{f:?}"));
+        assert!(esito.unwrap_err().contains("accanto al programma"));
     }
 
     #[test]

@@ -2,11 +2,15 @@
 //! Ascolta su una porta sua (config::SIMULATORE), così altri programmi che leggono il gioco non lo vedono.
 //! È lo stesso exe, aperto con --simulatore.
 use crate::{
-    config::{self, Condizione, Condizione::*, SIMULATORE},
+    config::{self, Condizione, Condizione::*, SIMULATORE, Sistema},
     regole, sc,
     stile::{self, GIALLO, ROSSO, VERDE},
 };
-use eframe::egui::{self, Button, Color32, RichText, ScrollArea, Slider, Ui, Vec2, ViewportBuilder};
+use eframe::egui::{
+    self, Align, Button, CollapsingHeader, CornerRadius, Layout, Rect, RichText, ScrollArea, Sense,
+    Slider, Stroke, Ui, ViewportBuilder, pos2, vec2,
+};
+use egui_phosphor::regular as icone;
 use sc::{
     ActorLocomotionState as Movimento, ActorOperatorMode as Operatore, QuantumTravelState as Quantum,
     TelemetryStreamResponse as Frame, VehicleComponentDeploymentState as Carrello, VehicleMasterMode as Modo,
@@ -46,6 +50,8 @@ struct Scena {
     salute: f32,
     ossigeno: f32,
     motori: bool,
+    /// Gli altri sistemi della nave che sono spenti.
+    spenti: Vec<Sistema>,
     missile: bool,
     prossimita: bool,
     avaria: bool,
@@ -76,6 +82,7 @@ impl Default for Scena {
             salute: 100.0,
             ossigeno: 100.0,
             motori: true,
+            spenti: vec![Sistema::Luci],
             missile: false,
             prossimita: false,
             avaria: false,
@@ -94,6 +101,17 @@ impl Default for Scena {
 }
 
 impl Scena {
+    fn acceso(&self, s: Sistema) -> bool {
+        !self.spenti.contains(&s)
+    }
+
+    fn accendi(&mut self, s: Sistema, acceso: bool) {
+        self.spenti.retain(|x| *x != s);
+        if !acceso {
+            self.spenti.push(s);
+        }
+    }
+
     /// Fa succedere una cosa, lasciando com'è tutto il resto.
     fn succede(&mut self, c: Condizione, ora: Instant) {
         // Quasi tutto succede ai comandi della nave.
@@ -104,11 +122,17 @@ impl Scena {
             _ => Dove::Nave,
         };
         self.eva = c == Eva || self.eva && self.dove == Dove::Piedi;
-        if matches!(c, Colpito | ScudiGiu | ScudiBassi) {
+        if matches!(c, Colpito | ScudiGiu | ScudiBassi | ScudiAccesi) {
             self.modo = Modo::Scm;
+            self.accendi(Sistema::Scudi, true);
         }
         if matches!(c, BoostBasso | CarburanteBasso | CarburanteQuantumBasso) {
             self.motori = true;
+        }
+        match c.sistema() {
+            Some((Sistema::Motori, acceso)) => self.motori = acceso,
+            Some((s, acceso)) => self.accendi(s, acceso),
+            None => {}
         }
         match c {
             Morto => {
@@ -133,6 +157,7 @@ impl Scena {
             QuantumRaffredda => self.quantum = Quantum::Cooldown,
             CarrelloMuove => self.carrello = Carrello::Deploying,
             CarrelloGiu => self.carrello = Carrello::Deployed,
+            CarrelloSu => self.carrello = Carrello::Retracted,
             BoostAcceso => self.boost_acceso = true,
             Ricercato => self.ricercato = true,
             ModoMissili => self.operatore = Operatore::Missile,
@@ -142,7 +167,16 @@ impl Scena {
             Nav => self.modo = Modo::Navigation,
             Scm => self.modo = Modo::Scm,
             Armistizio => self.armistizio = true,
-            Torretta | Eva => {}
+            _ => {}
+        }
+    }
+
+    /// Quello che si legge nella nave: in NAV gli scudi li spegne il gioco.
+    fn funziona(&self, s: Sistema) -> bool {
+        match s {
+            Sistema::Motori => self.motori,
+            Sistema::Scudi if self.modo == Modo::Navigation => false,
+            _ => self.acceso(s),
         }
     }
 
@@ -201,14 +235,16 @@ impl Scena {
                 name: "Simulatore".into(),
                 class_name: "Simulatore".into(),
                 r#type: sc::VehicleType::Spaceship as i32,
+                lights_enabled: self.acceso(Sistema::Luci),
                 health: Some(scafo / 100.0),
                 shields: Some(sc::VehicleShields { level: scudi / 100.0, faces: vec![] }),
                 power: Some(sc::VehiclePowerState {
-                    powerplants: true,
+                    powerplants: self.acceso(Sistema::Alimentazione),
                     engines: self.motori,
-                    weapons: true,
-                    coolers: true,
-                    shield_generators: !nav,
+                    weapons: self.acceso(Sistema::Armi),
+                    coolers: self.acceso(Sistema::Raffreddamento),
+                    sensors: self.acceso(Sistema::Radar),
+                    shield_generators: !nav && self.acceso(Sistema::Scudi),
                     ..Default::default()
                 }),
                 master_mode: Some(sc::VehicleMasterModeState { mode: self.modo as i32, spooled: true }),
@@ -269,6 +305,28 @@ const COPIONE: [Atto; 13] = [
     (4.0, "Viaggio quantum", |s, _| s.quantum = Quantum::Traveling),
     (4.0, "Morto", |s, t| (*s = Scena::default(), s.succede(Morto, t)).1),
     (0.0, "", |s, _| *s = Scena::default()),
+];
+
+/// I pulsanti della finestra. I sistemi della nave non ci sono: hanno i loro interruttori.
+const GRUPPI: [(&str, &[Condizione]); 7] = [
+    ("Pericoli", &[Missile, Colpito, Prossimita, Avaria]),
+    ("Scudi e scafo", &[ScudiBassi, ScudiGiu, ScafoBasso]),
+    ("Volo e carrello", &[CarrelloSu, CarrelloMuove, CarrelloGiu, BoostAcceso, BoostBasso, ForzaG]),
+    ("Quantum", &[QuantumAllinea, QuantumViaggio, QuantumRaffredda]),
+    ("Carburante", &[CarburanteBasso, CarburanteQuantumBasso]),
+    ("Modalità", &[Scm, Nav, Stealth, ModoMissili, ModoMining, ModoSalvage, Torretta]),
+    ("Personaggio", &[Morto, SaluteBassa, OssigenoBasso, Eva, Ricercato, Armistizio]),
+];
+
+/// Ogni sistema con la condizione che lo accende e quella che lo spegne.
+const SISTEMI: [(Sistema, &str, Condizione, Condizione); 7] = [
+    (Sistema::Alimentazione, "Alimentazione", AlimentazioneAccesa, AlimentazioneSpenta),
+    (Sistema::Motori, "Motori", MotoriAccesi, MotoriSpenti),
+    (Sistema::Scudi, "Scudi", ScudiAccesi, ScudiSpenti),
+    (Sistema::Armi, "Armi", ArmiAccese, ArmiSpente),
+    (Sistema::Radar, "Radar", RadarAcceso, RadarSpento),
+    (Sistema::Raffreddamento, "Raffreddamento", RaffreddamentoAcceso, RaffreddamentoSpento),
+    (Sistema::Luci, "Luci esterne", LuciAccese, LuciSpente),
 ];
 
 #[derive(Default)]
@@ -342,123 +400,250 @@ struct Finestra {
 
 impl eframe::App for Finestra {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        let bordo = egui::Frame::new().fill(stile::FONDO).inner_margin(22);
+        let mondo = self.mondo.clone();
+        let mut m = mondo.lock().unwrap();
+        self.avanza(&mut m.scena, Instant::now());
+        let testata = egui::Frame::new().fill(stile::LATO).inner_margin(egui::Margin::symmetric(22, 14));
+        egui::Panel::top("testata").frame(testata).show_separator_line(false).show(ui, |ui| self.testata(ui, &mut m));
+        let bordo = egui::Frame::new().fill(stile::FONDO);
         egui::CentralPanel::default().frame(bordo).show(ui, |ui| {
-            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.contenuto(ui));
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 12.0;
+                    stile::scheda(ui, |ui| self.combattimento(ui, &mut m.scena));
+                    stile::scheda(ui, |ui| self.situazioni(ui, &mut m.scena));
+                    stile::scheda(ui, |ui| Self::a_mano(ui, &mut m.scena));
+                });
+            });
         });
         ui.ctx().request_repaint_after(Duration::from_millis(50));
     }
 }
 
 impl Finestra {
-    fn contenuto(&mut self, ui: &mut Ui) {
-        let mondo = self.mondo.clone();
-        let mut m = mondo.lock().unwrap();
-        let ora = Instant::now();
-
-        match (&m.errore, m.mandato) {
-            (Some(e), _) => ui.colored_label(ROSSO, e),
-            (_, Some(t)) if ora - t < Duration::from_secs(1) => ui.colored_label(VERDE, "StickPulse collegato"),
-            _ => ui.colored_label(GIALLO, "In attesa di StickPulse: aprilo, si collega da solo in pochi secondi"),
-        };
-        ui.add_space(8.0);
-
-        // Il combattimento automatico va avanti da solo.
-        if let Some((i, fine)) = self.copione
-            && ora >= fine
-        {
-            self.copione = None;
-            if let Some((secondi, _, cambia)) = COPIONE.get(i + 1) {
-                cambia(&mut m.scena, ora);
-                if *secondi > 0.0 {
-                    self.copione = Some((i + 1, ora + Duration::from_secs_f32(*secondi)));
-                }
+    /// Il combattimento automatico va avanti da solo.
+    fn avanza(&mut self, scena: &mut Scena, ora: Instant) {
+        let Some((i, fine)) = self.copione else { return };
+        if ora < fine {
+            return;
+        }
+        self.copione = None;
+        if let Some((secondi, _, cambia)) = COPIONE.get(i + 1) {
+            cambia(scena, ora);
+            if *secondi > 0.0 {
+                self.copione = Some((i + 1, ora + Duration::from_secs_f32(*secondi)));
             }
         }
+    }
 
+    fn testata(&mut self, ui: &mut Ui, m: &mut Mondo) {
         ui.horizontal(|ui| {
-            let grande = |t: &str| Button::new(t).min_size(Vec2::new(0.0, 36.0));
-            if ui.add(grande("Tutto normale")).clicked() {
-                (m.scena, self.copione) = (Scena::default(), None);
-            }
-            if self.copione.is_some() {
-                if ui.add(grande("Ferma")).clicked() {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(stile::titolo("Simulatore", 26.0));
+                let collegato = m.mandato.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
+                let (colore, testo) = match &m.errore {
+                    Some(_) => (ROSSO, "Il simulatore non parte: forse ce n'è già uno aperto"),
+                    None if collegato => (VERDE, "StickPulse è collegato"),
+                    None => (GIALLO, "In attesa di StickPulse: aprilo, si collega da solo"),
+                };
+                let riga = ui.horizontal(|ui| {
+                    let (area, _) = ui.allocate_exact_size(vec2(9.0, 18.0), Sense::hover());
+                    ui.painter().circle_filled(area.center(), 4.5, colore);
+                    ui.label(testo);
+                });
+                if let Some(e) = &m.errore {
+                    riga.response.on_hover_text(e);
+                }
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let testo = format!("{}  Tutto normale", icone::ARROW_COUNTER_CLOCKWISE);
+                if ui.add(Button::new(testo).min_size(vec2(0.0, 36.0))).on_hover_text("Torna a un volo tranquillo").clicked() {
                     (m.scena, self.copione) = (Scena::default(), None);
                 }
-            } else if stile::principale(ui, "Combattimento automatico").clicked() {
-                COPIONE[0].2(&mut m.scena, ora);
-                self.copione = Some((0, ora + Duration::from_secs_f32(COPIONE[0].0)));
-            }
-            if let Some((i, _)) = self.copione {
-                ui.label(RichText::new(COPIONE[i].1).size(15.0).color(VERDE));
-            }
+            });
         });
-        ui.add_space(10.0);
+    }
 
+    fn combattimento(&mut self, ui: &mut Ui, scena: &mut Scena) {
+        let ora = Instant::now();
         ui.horizontal(|ui| {
-            ui.heading("Fai succedere");
-            ui.checkbox(&mut self.insieme, "più cose insieme").on_hover_text("Senza spunta, ogni pulsante parte da un volo normale");
-        });
-        ui.label(stile::tenue("In verde quello che sta succedendo: premilo di nuovo per tornare al volo normale."));
-        ui.label(stile::tenue("Le situazioni spente in StickPulse non cambiano colore."));
-        ui.add_space(4.0);
-        let f = m.scena.frame(ora);
-        let colonne = 3;
-        ui.columns(colonne, |ui| {
-            for (i, r) in config::regole_di_partenza().iter().enumerate() {
-                let c = r.quando;
-                let vera = match c {
-                    Colpito => m.scena.colpo.is_some_and(|t| ora < t + COLPO),
-                    _ => regole::vera(c, &f, r.soglia),
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                ui.set_width(ui.available_width() - 110.0);
+                ui.label(stile::titolo("Combattimento automatico", 20.0));
+                match self.copione {
+                    Some((i, _)) => ui.label(stile::forte(COPIONE[i].1).color(VERDE)),
+                    None => ui.label(stile::tenue("Mezzo minuto con scudi, missile, fuga e morte: guarda i colori che hai scelto.")),
                 };
-                let testo = if vera { RichText::new(c.nome()).color(Color32::BLACK) } else { RichText::new(c.nome()) };
-                let mut bottone = Button::new(testo).min_size(Vec2::new(0.0, 26.0));
-                if vera {
-                    bottone = bottone.fill(VERDE);
-                }
-                let colonna = &mut ui[i % colonne];
-                let larga = Vec2::new(colonna.available_width(), 26.0);
-                if colonna.add_sized(larga, bottone).clicked() {
-                    self.copione = None;
-                    let spegni = vera && !matches!(c, Colpito | Scm);
-                    if !self.insieme || spegni {
-                        m.scena = Scena::default();
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if self.copione.is_some() {
+                    if ui.add(Button::new(format!("{}  Ferma", icone::STOP)).min_size(vec2(0.0, 36.0))).clicked() {
+                        (*scena, self.copione) = (Scena::default(), None);
                     }
-                    if !spegni {
-                        m.scena.succede(c, ora);
-                    }
+                } else if stile::principale(ui, format!("{}  Avvia", icone::PLAY)).clicked() {
+                    COPIONE[0].2(scena, ora);
+                    self.copione = Some((0, ora + Duration::from_secs_f32(COPIONE[0].0)));
                 }
-            }
+            });
         });
-        ui.add_space(12.0);
+        avanzamento(ui, self.copione, ora);
+    }
 
-        ui.heading("Regola a mano");
-        ui.label(stile::tenue("Per provare le soglie: abbassa piano un valore e guarda quando cambia il colore."));
+    fn situazioni(&mut self, ui: &mut Ui, scena: &mut Scena) {
+        ui.spacing_mut().item_spacing.y = 9.0;
         ui.horizontal(|ui| {
-            ui.label("Dove sei");
-            for (d, nome) in [(Dove::Nave, "in nave"), (Dove::Piedi, "a piedi"), (Dove::Torretta, "in torretta"), (Dove::Menu, "nel menu")] {
-                ui.radio_value(&mut m.scena.dove, d, nome);
+            ui.label(stile::titolo("Fai succedere", 20.0));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let spiega = "Spento: ogni pulsante parte da un volo normale. Acceso: si aggiunge a quello che c'è già.";
+                stile::interruttore(ui, &mut self.insieme).on_hover_text(spiega);
+                ui.label("Più cose insieme").on_hover_text(spiega);
+            });
+        });
+        ui.label(stile::tenue("In verde quello che sta succedendo. Se il colore non cambia, la situazione manca nella pagina Colori."));
+
+        let ora = Instant::now();
+        let frame = scena.frame(ora);
+        let soglie = config::regole_di_partenza();
+        for (nome, condizioni) in GRUPPI {
+            gruppo(ui, nome, |ui| {
+                for c in condizioni {
+                    let vera = match c {
+                        Colpito => scena.colpo.is_some_and(|t| ora < t + COLPO),
+                        _ => soglie.iter().any(|r| r.quando == *c && regole::vera(*c, &frame, r.soglia)),
+                    };
+                    if situazione(ui, &nome_corto(*c), vera).clicked() {
+                        self.premuto(scena, *c, vera, ora);
+                    }
+                }
+            });
+        }
+        gruppo(ui, "Sistemi della nave", |ui| {
+            for (sistema, nome, accende, spegne) in SISTEMI {
+                let mut acceso = scena.funziona(sistema);
+                if sistema_della_nave(ui, nome, &mut acceso) {
+                    self.copione = None;
+                    scena.succede(if acceso { accende } else { spegne }, ora);
+                }
             }
         });
-        let s = &mut m.scena;
-        ui.checkbox(&mut s.motori, "Motori accesi");
-        ui.columns(2, |ui| {
-            for (i, (nome, valore, massimo)) in [
-                ("Scudi", &mut s.scudi, 100.0),
-                ("Scafo", &mut s.scafo, 100.0),
-                ("Boost", &mut s.boost, 100.0),
-                ("Idrogeno", &mut s.idrogeno, 100.0),
-                ("Quantum", &mut s.carburante_quantum, 100.0),
-                ("Forza G", &mut s.forza_g, 25.0),
-                ("Salute", &mut s.salute, 100.0),
-                ("Ossigeno", &mut s.ossigeno, 100.0),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                ui[i % 2].add(Slider::new(valore, 0.0..=massimo).max_decimals(0).text(nome));
-            }
+    }
+
+    fn premuto(&mut self, scena: &mut Scena, c: Condizione, vera: bool, ora: Instant) {
+        self.copione = None;
+        let spegni = vera && !matches!(c, Colpito | Scm | CarrelloSu);
+        if !self.insieme || spegni {
+            *scena = Scena::default();
+        }
+        if !spegni {
+            scena.succede(c, ora);
+        }
+    }
+
+    fn a_mano(ui: &mut Ui, s: &mut Scena) {
+        CollapsingHeader::new(stile::titolo("Regola a mano", 20.0)).show_unindented(ui, |ui| {
+            ui.label(stile::tenue("Per provare le soglie: abbassa piano un valore e guarda quando cambia il colore."));
+            stile::segmenti(ui, &mut s.dove, &[
+                (Dove::Nave, "In nave"),
+                (Dove::Piedi, "A piedi"),
+                (Dove::Torretta, "In torretta"),
+                (Dove::Menu, "Nel menu"),
+            ]);
+            ui.columns(2, |ui| {
+                for (i, (nome, valore, massimo, unita)) in [
+                    ("Scudi", &mut s.scudi, 100.0, "%"),
+                    ("Scafo", &mut s.scafo, 100.0, "%"),
+                    ("Boost", &mut s.boost, 100.0, "%"),
+                    ("Forza G", &mut s.forza_g, 25.0, " g"),
+                    ("Idrogeno", &mut s.idrogeno, 100.0, "%"),
+                    ("Quantum", &mut s.carburante_quantum, 100.0, "%"),
+                    ("Salute", &mut s.salute, 100.0, "%"),
+                    ("Ossigeno", &mut s.ossigeno, 100.0, "%"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    ui[i % 2].horizontal(|ui| {
+                        colonna(ui, 66.0, |ui| ui.label(nome));
+                        ui.spacing_mut().slider_width = (ui.available_width() - 74.0).max(40.0);
+                        ui.add(Slider::new(valore, 0.0..=massimo).max_decimals(0).suffix(unita));
+                    });
+                }
+            });
         });
+    }
+}
+
+/// Uno spazio di larghezza fissa, col contenuto a sinistra.
+fn colonna<R>(ui: &mut Ui, larga: f32, dentro: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(vec2(larga, 32.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_width(larga);
+        dentro(ui)
+    }).inner
+}
+
+/// Una riga: il nome a sinistra e i pulsanti accanto, che vanno a capo se serve.
+fn gruppo(ui: &mut Ui, nome: &str, pulsanti: impl FnOnce(&mut Ui)) {
+    let (linea, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(linea, 0.0, stile::LINEA);
+    ui.horizontal_top(|ui| {
+        colonna(ui, 126.0, |ui| ui.label(stile::forte(nome)));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            pulsanti(ui);
+        });
+    });
+}
+
+/// Il nome senza la parola che è già scritta accanto al gruppo.
+fn nome_corto(c: Condizione) -> String {
+    let nome = c.nome().trim_start_matches("Quantum: ").trim_start_matches("Modalità ");
+    let mut lettere = nome.chars();
+    lettere.next().map_or(String::new(), |prima| prima.to_uppercase().chain(lettere).collect())
+}
+
+/// Il pulsante di una situazione, verde se sta succedendo.
+fn situazione(ui: &mut Ui, nome: &str, vera: bool) -> egui::Response {
+    let mut bottone = Button::new(RichText::new(nome).size(14.0)).min_size(vec2(0.0, 32.0)).selected(vera);
+    if vera {
+        bottone = bottone.fill(stile::SCHEDA.lerp_to_gamma(VERDE, 0.28)).stroke(Stroke::new(1.0, VERDE));
+    }
+    ui.add(bottone)
+}
+
+/// L'interruttore di un sistema col suo nome. Dice se è stato premuto.
+fn sistema_della_nave(ui: &mut Ui, nome: &str, acceso: &mut bool) -> bool {
+    // Tutti larghi uguali, così restano in colonna anche andando a capo.
+    colonna(ui, 152.0, |ui| {
+        let premuto = stile::interruttore(ui, acceso).clicked();
+        ui.label(RichText::new(nome).size(14.0).color(if *acceso { stile::TESTO } else { stile::TENUE }));
+        premuto
+    })
+}
+
+/// Le scene del combattimento, larghe quanto durano, con quelle passate già piene.
+fn avanzamento(ui: &mut Ui, copione: Option<(usize, Instant)>, ora: Instant) {
+    const STACCO: f32 = 3.0;
+    let scene = &COPIONE[..COPIONE.len() - 1];
+    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+    let secondi: f32 = scene.iter().map(|a| a.0).sum();
+    let passo = (area.width() - STACCO * (scene.len() - 1) as f32) / secondi;
+    let mut x = area.left();
+    for (i, (dura, ..)) in scene.iter().enumerate() {
+        let pezzo = Rect::from_min_size(pos2(x, area.top()), vec2(dura * passo, area.height()));
+        let fatto = match copione {
+            Some((adesso, _)) if i < adesso => 1.0,
+            Some((adesso, fine)) if i == adesso => 1.0 - (fine.saturating_duration_since(ora).as_secs_f32() / dura).min(1.0),
+            _ => 0.0,
+        };
+        let tondo = CornerRadius::same(3);
+        ui.painter().rect_filled(pezzo, tondo, stile::SOPRA);
+        if fatto > 0.0 {
+            let pieno = Rect::from_min_size(pezzo.min, vec2(pezzo.width() * fatto, pezzo.height()));
+            ui.painter().rect_filled(pieno, tondo, VERDE);
+        }
+        x += pezzo.width() + STACCO;
     }
 }
 
@@ -467,8 +652,8 @@ pub fn apri() -> eframe::Result {
     servi(mondo.clone());
     let opzioni = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
-            .with_inner_size([740.0, 860.0])
-            .with_min_inner_size([600.0, 400.0])
+            .with_inner_size([800.0, 860.0])
+            .with_min_inner_size([600.0, 420.0])
             .with_icon(stile::icona()),
         ..Default::default()
     };
@@ -508,12 +693,30 @@ mod prove {
         }
     }
 
+    /// Una condizione nuova deve avere un pulsante, e uno solo.
+    #[test]
+    fn ogni_condizione_ha_il_suo_pulsante() {
+        let gruppi = GRUPPI.iter().flat_map(|(_, c)| c.iter().copied());
+        let mut tutte: Vec<Condizione> = gruppi.chain(SISTEMI.iter().flat_map(|s| [s.2, s.3])).collect();
+        for (sistema, nome, accende, spegne) in SISTEMI {
+            assert!(accende.sistema() == Some((sistema, true)) && spegne.sistema() == Some((sistema, false)), "{nome}");
+        }
+        for r in config::regole_di_partenza() {
+            let prima = tutte.len();
+            tutte.retain(|c| *c != r.quando);
+            assert_eq!(prima - tutte.len(), 1, "{:?}", r.quando);
+        }
+        assert!(tutte.is_empty());
+    }
+
     #[test]
     fn il_volo_normale_e_il_menu_non_accendono_niente() {
         let t = Instant::now();
         for motori in [true, false] {
             let f = Scena { motori, ..Default::default() }.frame(t);
-            for r in config::regole_di_partenza().iter().filter(|r| r.quando != Scm) {
+            // In volo normale si è in SCM, col carrello su, e ogni sistema è acceso o spento.
+            assert!(regole::vera(CarrelloSu, &f, 0.0));
+            for r in config::regole_di_partenza().iter().filter(|r| !matches!(r.quando, Scm | CarrelloSu) && r.quando.sistema().is_none()) {
                 assert!(!regole::vera(r.quando, &f, r.soglia), "{:?}, motori {motori}", r.quando);
             }
         }

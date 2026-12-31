@@ -50,13 +50,17 @@ async fn collega(condiviso: &Condiviso, radice: &mut Option<PathBuf>) -> Gioco {
         };
     };
 
-    if !scelta.trim().is_empty() {
-        *radice = Some(PathBuf::from(scelta.trim()));
-    } else if radice.as_ref().is_none_or(|r| !r.is_dir()) {
-        *radice = trova_gioco();
-    }
-    let Some(cartella) = radice.as_deref() else { return Gioco::SenzaCartella };
-    let passphrase = passphrase(cartella);
+    // Quella scelta non si ricorda qui: se l'utente la cancella si torna a cercarla da soli.
+    let cartella = if !scelta.trim().is_empty() {
+        PathBuf::from(scelta.trim())
+    } else {
+        if radice.as_ref().is_none_or(|r| !r.is_dir()) {
+            *radice = trova_gioco();
+        }
+        let Some(trovata) = radice.clone() else { return Gioco::SenzaCartella };
+        trovata
+    };
+    let passphrase = passphrase(&cartella);
     if passphrase.is_empty() {
         return Gioco::SenzaPassphrase;
     }

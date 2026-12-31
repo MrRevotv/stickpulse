@@ -1,6 +1,7 @@
 //! Le impostazioni dell'utente, salvate in %APPDATA%\StickPulse\config.json.
-use serde::{Deserialize, Serialize};
-use std::{fs, io, path::{Path, PathBuf}, time::Duration};
+use crate::vkb;
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use std::{fs, io, io::Write, path::{Path, PathBuf}, time::Duration};
 
 /// Un colore come lo capiscono i joystick: ogni canale va da 0 (spento) a 3 (massimo).
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -102,6 +103,21 @@ pub enum Condizione {
     QuantumRaffredda,
     CarrelloMuove,
     CarrelloGiu,
+    CarrelloSu,
+    AlimentazioneAccesa,
+    AlimentazioneSpenta,
+    MotoriAccesi,
+    MotoriSpenti,
+    ScudiAccesi,
+    ScudiSpenti,
+    ArmiAccese,
+    ArmiSpente,
+    RadarAcceso,
+    RadarSpento,
+    RaffreddamentoAcceso,
+    RaffreddamentoSpento,
+    LuciAccese,
+    LuciSpente,
     BoostAcceso,
     Ricercato,
     ModoMissili,
@@ -113,6 +129,18 @@ pub enum Condizione {
     Scm,
     Eva,
     Armistizio,
+}
+
+/// Quello che nella nave si accende e si spegne.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sistema {
+    Alimentazione,
+    Motori,
+    Scudi,
+    Armi,
+    Radar,
+    Raffreddamento,
+    Luci,
 }
 
 pub struct Soglia {
@@ -145,6 +173,21 @@ impl Condizione {
             QuantumRaffredda => "Quantum: raffreddamento",
             CarrelloMuove => "Carrello in movimento",
             CarrelloGiu => "Carrello abbassato",
+            CarrelloSu => "Carrello alzato",
+            AlimentazioneAccesa => "Alimentazione accesa",
+            AlimentazioneSpenta => "Alimentazione spenta",
+            MotoriAccesi => "Motori accesi",
+            MotoriSpenti => "Motori spenti",
+            ScudiAccesi => "Scudi accesi",
+            ScudiSpenti => "Scudi spenti (anche in NAV)",
+            ArmiAccese => "Armi accese",
+            ArmiSpente => "Armi spente",
+            RadarAcceso => "Radar acceso",
+            RadarSpento => "Radar spento",
+            RaffreddamentoAcceso => "Raffreddamento acceso",
+            RaffreddamentoSpento => "Raffreddamento spento",
+            LuciAccese => "Luci esterne accese",
+            LuciSpente => "Luci esterne spente",
             BoostAcceso => "Boost acceso",
             Ricercato => "Ricercato (CrimeStat)",
             ModoMissili => "Modalità missili",
@@ -157,6 +200,27 @@ impl Condizione {
             Eva => "In EVA",
             Armistizio => "Zona di armistizio",
         }
+    }
+
+    /// Le condizioni che dicono se un sistema è acceso (true) o spento.
+    pub fn sistema(self) -> Option<(Sistema, bool)> {
+        Some(match self {
+            AlimentazioneAccesa => (Sistema::Alimentazione, true),
+            AlimentazioneSpenta => (Sistema::Alimentazione, false),
+            MotoriAccesi => (Sistema::Motori, true),
+            MotoriSpenti => (Sistema::Motori, false),
+            ScudiAccesi => (Sistema::Scudi, true),
+            ScudiSpenti => (Sistema::Scudi, false),
+            ArmiAccese => (Sistema::Armi, true),
+            ArmiSpente => (Sistema::Armi, false),
+            RadarAcceso => (Sistema::Radar, true),
+            RadarSpento => (Sistema::Radar, false),
+            RaffreddamentoAcceso => (Sistema::Raffreddamento, true),
+            RaffreddamentoSpento => (Sistema::Raffreddamento, false),
+            LuciAccese => (Sistema::Luci, true),
+            LuciSpente => (Sistema::Luci, false),
+            _ => return None,
+        })
     }
 
     pub fn soglia(self) -> Option<Soglia> {
@@ -190,8 +254,93 @@ pub struct Regola {
     pub forza: u8,
 }
 
+/// Un tasto di un pannello, con i suoi colori.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Tasto {
+    /// Di quale pannello.
+    pub pid: u16,
+    pub led: Led,
+    /// Quando non succede niente. None = il colore del profilo VIRPIL, o spento sui Logitech.
+    #[serde(default)]
+    pub riposo: Option<Colore>,
+    /// In ordine di priorità. Non dipendono da quelle dei joystick.
+    #[serde(default, deserialize_with = "comprensibili")]
+    pub situazioni: Vec<Regola>,
+}
+
 fn forza_di_partenza() -> u8 {
     60
+}
+
+/// Salta le voci scritte male o di una versione più nuova, invece di buttare via tutto il file.
+fn comprensibili<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
+    let voci = Vec::<serde_json::Value>::deserialize(d)?;
+    Ok(voci.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect())
+}
+
+/// In che ordine la strip vuole i colori.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ordine {
+    Grb,
+    Rgb,
+    Brg,
+}
+
+/// Che cosa comanda la strip.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Controller {
+    /// LED indirizzabili, con il programma in firmware/.
+    Esp32,
+    /// Strip analogica su un MiBoxer Wi-Fi.
+    Miboxer,
+}
+
+/// Che cosa fa la strip sul MiBoxer quando StickPulse smette di usarla.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Chiusura {
+    Spegni,
+    ComEra,
+}
+
+/// La strip di LED.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Striscia {
+    pub attiva: bool,
+    pub controller: Controller,
+    pub chiusura: Chiusura,
+    pub quanti: u16,
+    /// Percentuale.
+    pub luminosita: u8,
+    /// Quanta corrente può prendere tutta la strip.
+    pub ampere: f32,
+    pub ordine: Ordine,
+    /// Il colore quando non succede niente.
+    pub riposo: Colore,
+    /// Il nome o l'IP della scheda nella rete di casa.
+    pub indirizzo: String,
+}
+
+impl Default for Striscia {
+    fn default() -> Self {
+        Striscia {
+            attiva: false,
+            controller: Controller::Esp32,
+            chiusura: Chiusura::Spegni,
+            quanti: 30,
+            luminosita: 50,
+            ampere: 2.0,
+            ordine: Ordine::Grb,
+            riposo: Colore(0, 0, 1),
+            indirizzo: "stickpulse-led.local".into(),
+        }
+    }
+}
+
+impl Striscia {
+    pub fn usa(&self, c: Controller) -> bool {
+        self.attiva && self.controller == c
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -200,16 +349,34 @@ pub struct Config {
     /// None = i colori del profilo VIRPIL.
     pub standard: Option<Colore>,
     /// In ordine di priorità: vince la prima che è vera.
+    #[serde(deserialize_with = "comprensibili")]
     pub regole: Vec<Regola>,
     pub led: Vec<Led>,
     /// PID dei joystick da lasciare stare.
     pub esclusi: Vec<u16>,
+    /// PID dei dispositivi che si usano solo se scelti (Tipo::da_scegliere): pannelli e VKB.
+    pub pannelli: Vec<u16>,
+    #[serde(deserialize_with = "comprensibili")]
+    pub tasti: Vec<Tasto>,
+    /// I LED da usare sui VKB (PID e numero). Per un PID che manca si usano quelli noti.
+    pub led_vkb: Vec<(u16, u8)>,
+    /// Il colore dei VKB quando non succede niente: non sanno tornare da soli a quelli del profilo.
+    pub riposo_vkb: Colore,
     /// Quanto è accesa la luce degli Ursa Minor quando non succede niente. Percentuale.
     pub luce_ursa: u8,
+    pub striscia: Striscia,
     pub indirizzo: String,
     /// Vuota = la cerca da solo.
     pub cartella_gioco: String,
     pub aggiorna_da_solo: bool,
+    /// La X nasconde la finestra vicino all'orologio invece di chiudere il programma.
+    pub resta_acceso: bool,
+    /// Il messaggio che lo spiega si mostra una volta sola.
+    pub area_spiegata: bool,
+    /// L'utente ha controllato quali LED dei VIRPIL si accendono.
+    pub led_visti: bool,
+    /// Star Citizen si è già collegato almeno una volta.
+    pub gioco_visto: bool,
     /// La versione usata l'ultima volta, per dire quando è cambiata.
     pub ultima_versione: String,
 }
@@ -221,10 +388,19 @@ impl Default for Config {
             regole: regole_di_partenza(),
             led: vec![(Scheda::Add, 1), (Scheda::OnBoard, 1)],
             esclusi: vec![],
+            pannelli: vec![],
+            tasti: vec![],
+            led_vkb: vec![],
+            riposo_vkb: Colore(0, 0, 1),
             luce_ursa: 40,
+            striscia: Striscia::default(),
             indirizzo: "127.0.0.1:2942".into(),
             cartella_gioco: String::new(),
             aggiorna_da_solo: true,
+            resta_acceso: true,
+            area_spiegata: false,
+            led_visti: false,
+            gioco_visto: false,
             ultima_versione: String::new(),
         }
     }
@@ -277,12 +453,33 @@ pub fn regole_di_partenza() -> Vec<Regola> {
         r(Scm, false, verde, Fisso, 0.0),
         r(Eva, false, bianco, Fisso, 0.0),
         r(Armistizio, false, Colore(1, 1, 1), Fisso, 0.0),
+        // In fondo: in volo valgono quasi sempre e coprirebbero quelle sotto.
+        r(CarrelloSu, false, ciano, Fisso, 0.0),
+        r(AlimentazioneAccesa, false, verde, Fisso, 0.0),
+        r(AlimentazioneSpenta, false, rosso, Fisso, 0.0),
+        r(MotoriAccesi, false, verde, Fisso, 0.0),
+        r(MotoriSpenti, false, rosso, Fisso, 0.0),
+        r(ScudiAccesi, false, verde, Fisso, 0.0),
+        r(ScudiSpenti, false, rosso, Fisso, 0.0),
+        r(ArmiAccese, false, verde, Fisso, 0.0),
+        r(ArmiSpente, false, rosso, Fisso, 0.0),
+        r(RadarAcceso, false, verde, Fisso, 0.0),
+        r(RadarSpento, false, rosso, Fisso, 0.0),
+        r(RaffreddamentoAcceso, false, verde, Fisso, 0.0),
+        r(RaffreddamentoSpento, false, rosso, Fisso, 0.0),
+        r(LuciAccese, false, verde, Fisso, 0.0),
+        r(LuciSpente, false, rosso, Fisso, 0.0),
     ]
 }
 
 impl Config {
     fn file() -> PathBuf {
         Self::dentro("StickPulse")
+    }
+
+    /// Dove stanno le impostazioni.
+    pub fn cartella() -> PathBuf {
+        Self::file().with_file_name("")
     }
 
     fn dentro(cartella: &str) -> PathBuf {
@@ -306,13 +503,18 @@ impl Config {
                 return (Config::default(), Some(format!("Impostazioni di Luci VIRPIL non copiate: {e}")));
             }
         }
-        let testo = match fs::read_to_string(&file) {
-            Ok(t) => t,
+        // Il Blocco note può salvarlo in un'altra codifica, o con un segno davanti.
+        let testo = match fs::read(&file) {
+            Ok(b) => String::from_utf8_lossy(&b).into_owned(),
             Err(e) if e.kind() == io::ErrorKind::NotFound => return (Config::default(), None),
             Err(e) => return (Config::default(), Some(format!("Impostazioni non leggibili: {e}"))),
         };
-        match serde_json::from_str::<Config>(&testo) {
+        match serde_json::from_str::<Config>(testo.trim_start_matches('\u{FEFF}')) {
             Ok(mut c) => {
+                // Chi usava già il programma prima che ci fossero i primi passi non li deve rifare.
+                if !testo.contains("\"led_visti\"") {
+                    (c.led_visti, c.gioco_visto) = (true, true);
+                }
                 c.sistema();
                 (c, None)
             }
@@ -340,6 +542,58 @@ impl Config {
             }
         }
         self.led.retain(|(s, n)| (1..=s.quanti()).contains(n));
+        self.tasti.retain(|t| (1..=t.led.0.quanti()).contains(&t.led.1));
+        let regole = self.regole.iter_mut().chain(self.tasti.iter_mut().flat_map(|t| &mut t.situazioni));
+        let mut colori: Vec<&mut Colore> = regole.flat_map(|r| [&mut r.colore, &mut r.alterna]).collect();
+        colori.extend([&mut self.riposo_vkb, &mut self.striscia.riposo]);
+        colori.extend(&mut self.standard);
+        for c in colori {
+            *c = Colore(c.0.min(3), c.1.min(3), c.2.min(3));
+        }
+        for c in self.tasti.iter_mut().filter_map(|t| t.riposo.as_mut()) {
+            *c = Colore(c.0.min(3), c.1.min(3), c.2.min(3));
+        }
+    }
+
+    /// I LED da usare su un VKB, al massimo quattro.
+    pub fn luci_vkb(&self, pid: u16) -> Vec<u8> {
+        let mut scelti: Vec<u8> = vec![];
+        for (_, led) in self.led_vkb.iter().filter(|(p, _)| *p == pid) {
+            if !scelti.contains(led) {
+                scelti.push(*led);
+            }
+        }
+        if scelti.is_empty() {
+            scelti.extend(vkb::LUCI.map(|l| l.0));
+        }
+        scelti.truncate(vkb::MASSIMO);
+        scelti
+    }
+
+    /// L'ultimo non si può togliere: per non usarne nessuno si lascia stare il joystick (`scegli_uso`).
+    pub fn usa_led_vkb(&mut self, pid: u16, led: u8, usa: bool) {
+        let mut scelti = self.luci_vkb(pid);
+        scelti.retain(|l| *l != led);
+        if usa && scelti.len() < vkb::MASSIMO {
+            scelti.push(led);
+        }
+        if !scelti.is_empty() {
+            self.led_vkb.retain(|(p, _)| *p != pid);
+            self.led_vkb.extend(scelti.into_iter().map(|l| (pid, l)));
+        }
+    }
+
+    /// Se StickPulse può comandare questo dispositivo.
+    pub fn usa(&self, pid: u16, da_scegliere: bool) -> bool {
+        if da_scegliere { self.pannelli.contains(&pid) } else { !self.esclusi.contains(&pid) }
+    }
+
+    pub fn scegli_uso(&mut self, pid: u16, da_scegliere: bool, usa: bool) {
+        let elenco = if da_scegliere { &mut self.pannelli } else { &mut self.esclusi };
+        elenco.retain(|p| *p != pid);
+        if usa == da_scegliere {
+            elenco.push(pid);
+        }
     }
 
     pub fn salva(&self) -> io::Result<()> {
@@ -348,7 +602,11 @@ impl Config {
             fs::create_dir_all(cartella)?;
         }
         let provvisorio = file.with_extension("tmp");
-        fs::write(&provvisorio, serde_json::to_string_pretty(self)?)?;
+        let mut f = fs::File::create(&provvisorio)?;
+        f.write_all(serde_json::to_string_pretty(self)?.as_bytes())?;
+        // Senza questo, se va via la corrente può restare un file vuoto.
+        f.sync_all()?;
+        drop(f);
         fs::rename(provvisorio, file)
     }
 }
@@ -374,6 +632,18 @@ mod prove {
         fs::remove_dir_all(base).unwrap();
     }
 
+    #[test]
+    fn i_pannelli_si_usano_solo_se_scelti() {
+        let mut c = Config::default();
+        assert_eq!((c.usa(1, false), c.usa(2, true)), (true, false));
+        for usa in [true, false, false, true, true] {
+            c.scegli_uso(1, false, usa);
+            c.scegli_uso(2, true, usa);
+            assert_eq!((c.usa(1, false), c.usa(2, true)), (usa, usa));
+        }
+        assert_eq!((&c.esclusi[..], &c.pannelli[..]), (&[][..], &[2][..]));
+    }
+
     /// Un file salvato prima della vibrazione deve tenere tutte le scelte.
     #[test]
     fn si_leggono_le_impostazioni_vecchie() {
@@ -383,6 +653,68 @@ mod prove {
         c.sistema();
         assert_eq!((c.regole[0].quando, c.regole[0].colore), (Missile, Colore(3, 0, 1)));
         assert_eq!((c.regole[0].vibrazione, c.regole[0].forza), (Vibrazione::No, 60));
-        assert_eq!((c.regole.len(), &c.led[..], &c.esclusi[..]), (30, &[(Scheda::Add, 2)][..], &[17297][..]));
+        assert_eq!((c.regole.len(), &c.led[..], &c.esclusi[..]), (45, &[(Scheda::Add, 2)][..], &[17297][..]));
+    }
+
+    /// Una voce sbagliata non deve far perdere tutte le altre.
+    #[test]
+    fn un_file_modificato_a_mano_si_salva() {
+        let file = std::env::temp_dir().join(format!("stickpulse-mano-{}.json", std::process::id()));
+        let testo = r#"{"regole":[
+            {"quando":"DelFuturo","attiva":true,"colore":[3,0,1],"effetto":"Veloce","alterna":[0,0,0],"soglia":0.0,"durata":0.5},
+            {"quando":"Missile","attiva":false,"colore":[9,0,1],"effetto":"Lento","alterna":[0,0,4],"soglia":0.0,"durata":0.5}],
+            "tasti":[{"pid":7},{"pid":8,"led":["OnBoard",2],"riposo":[0,200,0],"situazioni":[{"quando":"Boh"}]}],"luce_ursa":77}"#;
+        // Con il segno che il Blocco note mette davanti.
+        fs::write(&file, format!("\u{FEFF}{testo}")).unwrap();
+        let (c, avviso) = Config::leggi(file.clone(), &file);
+        assert_eq!((avviso, c.luce_ursa, c.regole.len()), (None, 77, 45));
+        assert_eq!((c.regole[0].quando, c.regole[0].colore, c.regole[0].alterna), (Missile, Colore(3, 0, 1), Colore(0, 0, 3)));
+        assert_eq!(c.tasti, [Tasto { pid: 8, led: (Scheda::OnBoard, 2), riposo: Some(Colore(0, 3, 0)), situazioni: vec![] }]);
+        // Quello che non si legge proprio si tiene da parte.
+        fs::write(&file, b"\xFF\xFE{").unwrap();
+        let (c, avviso) = Config::leggi(file.clone(), &file);
+        assert!(c == Config::default() && avviso.is_some() && !file.exists());
+        fs::remove_file(file.with_extension("rotto.json")).unwrap();
+    }
+
+    #[test]
+    fn i_led_dei_vkb_si_scelgono() {
+        let mut c = Config::default();
+        assert_eq!(c.luci_vkb(7), [10, 11, 0]);
+        for (led, usa, attesi) in [
+            // Togliendone uno restano gli altri di partenza.
+            (11, false, &[10, 0][..]),
+            (11, false, &[10, 0]),
+            (12, true, &[10, 0, 12]),
+            (13, true, &[10, 0, 12, 13]),
+            // Mai più di quattro.
+            (14, true, &[10, 0, 12, 13]),
+            (13, false, &[10, 0, 12]),
+            (10, false, &[0, 12]),
+            (12, false, &[0]),
+            // L'ultimo resta.
+            (0, false, &[0]),
+        ] {
+            c.usa_led_vkb(7, led, usa);
+            assert_eq!(c.luci_vkb(7), attesi, "{led} {usa}");
+        }
+        assert_eq!((c.luci_vkb(8), &c.led_vkb[..]), (vec![10, 11, 0], &[(7, 0)][..]));
+        c.led_vkb = [1, 1, 2, 3, 4, 5].map(|l| (8, l)).to_vec();
+        assert_eq!(c.luci_vkb(8), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn i_primi_passi_sono_solo_per_chi_e_nuovo() {
+        let cartella = std::env::temp_dir().join(format!("stickpulse-passi-{}", std::process::id()));
+        fs::create_dir_all(&cartella).unwrap();
+        let (file, manca) = (cartella.join("config.json"), cartella.join("manca.json"));
+        assert!(!Config::leggi(file.clone(), &manca).0.led_visti);
+        fs::write(&file, r#"{"ultima_versione":"1.2.0"}"#).unwrap();
+        let c = Config::leggi(file.clone(), &manca).0;
+        assert!(c.led_visti && c.gioco_visto);
+        // Chi li ha lasciati a metà li ritrova.
+        fs::write(&file, serde_json::to_string(&Config::default()).unwrap()).unwrap();
+        assert!(!Config::leggi(file, &manca).0.led_visti);
+        let _ = fs::remove_dir_all(cartella);
     }
 }
