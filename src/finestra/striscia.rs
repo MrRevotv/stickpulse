@@ -1,5 +1,5 @@
-//! La pagina della strip LED: collegamento, quantità di luce, colore di riposo.
-use super::{DURATA_PROVA, Finestra, pezzi::*, stato::*};
+//! La pagina delle altre luci, e la scheda della strip LED: collegamento, quantità di luce, colore di riposo.
+use super::{AltraLuce, DURATA_PROVA, Finestra, pezzi::*, stato::*};
 use crate::{
     config::{Chiusura, Colore, Controller, Effetto, Ordine, SPENTO, Striscia, regole_di_partenza},
     disegni::{Disegno, dispositivo},
@@ -19,7 +19,17 @@ fn riassunto_ritardo(l: &Linea) -> String {
 }
 
 impl Finestra {
-    pub(super) fn striscia(&mut self, ui: &mut Ui, v: &Vista) {
+    pub(super) fn altre_luci(&mut self, ui: &mut Ui, v: &Vista) {
+        let voci = [(AltraLuce::Strip, "Strip LED"), (AltraLuce::OpenRgb, "Tastiera e mouse"), (AltraLuce::Hue, "Philips Hue")];
+        segmenti(ui, &mut self.altra_luce, &voci);
+        match self.altra_luce {
+            AltraLuce::Strip => self.striscia(ui, v),
+            AltraLuce::OpenRgb => self.openrgb(ui, v),
+            AltraLuce::Hue => self.hue(ui, v),
+        }
+    }
+
+    fn striscia(&mut self, ui: &mut Ui, v: &Vista) {
         let luce = luce_strip(&self.config, v);
         let s = &mut self.config.striscia;
         scheda(ui, |ui| {

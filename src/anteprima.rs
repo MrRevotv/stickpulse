@@ -5,9 +5,9 @@ use crate::{
     Gioco, Joystick, Stato, Tipo,
     aggiornamento::Fase,
     config::{Colore, Condizione, Config, Controller, Scheda, Tasto, regole_di_partenza},
-    finestra::{self, Finestra, Pagina, Per},
-    logitech::Logitech,
-    sc, stile, striscia,
+    finestra::{self, AltraLuce, Finestra, Pagina, Per},
+    hue, logitech::Logitech,
+    openrgb, sc, stile, striscia,
 };
 use std::time::{Duration, Instant};
 
@@ -43,6 +43,9 @@ pub fn apri(pagina: &str) -> eframe::Result {
     if ha("pochi") {
         config.pannelli.clear();
     }
+    config.openrgb.attivo = ha("openrgb");
+    config.hue.attivo = ha("hue");
+    config.hue.aree = vec!["1".into()];
     let condiviso = Stato::nuovo(config.clone());
     if !vuoto {
         let mut s = condiviso.lock().unwrap();
@@ -92,6 +95,17 @@ fn stati(condiviso: &crate::Condiviso, ha: &impl Fn(&str) -> bool) {
     if ha("calmo") || ha("passi") {
         (s.attiva, s.evento, s.colore, s.frame, s.gioco) = (None, None, None, None, Gioco::Spento);
     }
+    if ha("openrgb") && !ha("persa") {
+        let periferiche = [("Logitech G502 X Plus", 6), ("Corsair K70 RGB", 5), ("MSI MAG X870", 0)];
+        let periferiche = periferiche.map(|(nome, tipo)| openrgb::Periferica { nome: nome.into(), tipo }).to_vec();
+        s.openrgb = openrgb::Collegamento { aperto: true, errore: None, periferiche };
+    }
+    if ha("abbina") {
+        s.hue.abbina = Some(Instant::now() + Duration::from_secs(30));
+    } else if ha("hue") && !ha("persa") {
+        let aree = [("1", "Studio"), ("2", "Salotto"), ("3", "Camera")].map(|(id, nome)| hue::Area { id: id.into(), nome: nome.into() });
+        s.hue = hue::Collegamento { dove: Some("192.168.1.20".into()), associato: true, aree: aree.to_vec(), ..Default::default() };
+    }
     if ha("errori") {
         s.gioco = Gioco::SenzaPassphrase;
         s.errore_led = Some("VPC Control Panel #1: hid_send_feature_report: (0x0000001F) Un dispositivo collegato al sistema non funziona.".into());
@@ -124,6 +138,12 @@ fn prepara(f: &mut Finestra, nome: &str) {
         "impostazioni" => Pagina::Impostazioni,
         _ => Pagina::Inizio,
     };
+    if ha("openrgb") {
+        f.altra_luce = AltraLuce::OpenRgb;
+    }
+    if ha("hue") {
+        f.altra_luce = AltraLuce::Hue;
+    }
     if ha("standard") {
         f.scelta = None;
     }

@@ -1,5 +1,5 @@
 //! La prima pagina: che cosa manca per partire e, quando non manca niente, che cosa sta succedendo.
-use super::{Finestra, Pagina, pezzi::*, stato::*};
+use super::{AltraLuce, Finestra, Pagina, pezzi::*, stato::*};
 use crate::{
     Gioco,
     config::Effetto,
@@ -35,6 +35,7 @@ impl Finestra {
     pub(super) fn fai(&mut self, azione: Azione) {
         match azione {
             Azione::Vai(p) => self.pagina = p,
+            Azione::Luci(l) => (self.pagina, self.altra_luce) = (Pagina::Striscia, l),
             Azione::Apri(pid) => (self.pagina, self.aperto, self.in_vista) = (Pagina::Dispositivi, Some(pid), true),
             Azione::CercaLed => (self.pagina, self.ricerca, self.in_vista) = (Pagina::Dispositivi, Some(0), true),
         }
@@ -175,11 +176,21 @@ impl Finestra {
             (_, true) => ("Collegata", VERDE),
             _ => ("Non trovata", GIALLO),
         };
-        for (segno, nome, stato, colore, pagina) in [
-            (segni::ROCKET_LAUNCH, "Star Citizen", gioco, colore, Pagina::Dati),
-            (segni::JOYSTICK, "Dispositivi", &dispositivi[..], if usati > 0 { VERDE } else { GIALLO }, Pagina::Dispositivi),
-            (segni::LIGHTBULB, "Strip LED", strip.0, strip.1, Pagina::Striscia),
-        ] {
+        let altra = |collegata| if collegata { ("Collegato", VERDE) } else { ("Non collegato", GIALLO) };
+        let mut righe = vec![
+            (segni::ROCKET_LAUNCH, "Star Citizen", gioco, colore, Azione::Vai(Pagina::Dati)),
+            (segni::JOYSTICK, "Dispositivi", &dispositivi[..], if usati > 0 { VERDE } else { GIALLO }, Azione::Vai(Pagina::Dispositivi)),
+            (segni::LIGHTBULB, "Strip LED", strip.0, strip.1, Azione::Luci(AltraLuce::Strip)),
+        ];
+        if self.config.openrgb.attivo {
+            let (stato, colore) = altra(v.openrgb.aperto);
+            righe.push((segni::KEYBOARD, "Tastiera e mouse", stato, colore, Azione::Luci(AltraLuce::OpenRgb)));
+        }
+        if self.config.hue.attivo {
+            let (stato, colore) = altra(v.hue.dove.is_some());
+            righe.push((segni::LAMP, "Philips Hue", stato, colore, Azione::Luci(AltraLuce::Hue)));
+        }
+        for (segno, nome, stato, colore, azione) in righe {
             let (area, r) = riga(ui, 44.0, nome);
             let (p, y) = (ui.painter(), area.center().y);
             p.text(pos2(area.left() + 12.0, y), Align2::CENTER_CENTER, segno, FontId::proportional(21.0), TENUE);
@@ -192,7 +203,7 @@ impl Finestra {
             p.circle_filled(pos2(x - 11.0, y), 4.0, colore);
             testo_corto(p, pos2(x, y), spazio, stato, carattere, TENUE);
             if r.clicked() {
-                self.pagina = pagina;
+                self.fai(azione);
             }
         }
     }

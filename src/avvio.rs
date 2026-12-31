@@ -2,7 +2,7 @@
 use std::path::Path;
 use windows_registry::{CURRENT_USER, Key, Result};
 
-/// L'argomento con cui Windows apre il programma: parte ridotto a icona.
+/// L'argomento con cui Windows apre il programma: parte nascosto vicino all'orologio, o ridotto a icona se l'utente non vuole.
 pub const RIDOTTO: &str = "--ridotto";
 
 const NOME: &str = "StickPulse";

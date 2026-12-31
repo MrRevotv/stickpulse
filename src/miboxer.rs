@@ -335,17 +335,22 @@ fn parla(condiviso: &Condiviso, filo: &mut Filo, dove: Ipv4Addr, prima: &mut Opt
     }
 }
 
-/// Chi ha aperta la porta dei dispositivi Tuya nella rete di casa (gli indirizzi che differiscono nell'ultimo numero).
-fn cerca() -> Vec<Ipv4Addr> {
+/// L'indirizzo di questo PC nella rete di casa.
+pub fn mio_ip() -> Option<Ipv4Addr> {
     // Non parte nessun pacchetto: serve a sapere con che indirizzo si esce.
     let mio = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).and_then(|s| {
         s.connect((Ipv4Addr::new(192, 0, 2, 1), 9))?;
         s.local_addr()
     });
-    let Ok(IpAddr::V4(mio)) = mio.map(|a| a.ip()) else { return vec![] };
-    if !mio.is_private() {
-        return vec![];
+    match mio.ok()?.ip() {
+        IpAddr::V4(ip) if ip.is_private() => Some(ip),
+        _ => None,
     }
+}
+
+/// Chi ha aperta la porta dei dispositivi Tuya nella rete di casa (gli indirizzi che differiscono nell'ultimo numero).
+fn cerca() -> Vec<Ipv4Addr> {
+    let Some(mio) = mio_ip() else { return vec![] };
     let [a, b, c, io] = mio.octets();
     let tutti: Vec<Ipv4Addr> = (1..255).filter(|n| *n != io).map(|n| Ipv4Addr::new(a, b, c, n)).collect();
     let mut trovati = vec![];

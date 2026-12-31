@@ -1,6 +1,6 @@
 # StickPulse
 
-StickPulse colora le luci di joystick, pannelli e strip LED in base a quello che succede in Star Citizen: scudi bassi,
+StickPulse colora le luci di joystick, pannelli, strip LED, tastiere, mouse e Philips Hue in base a quello che succede in Star Citizen: scudi bassi,
 missile in arrivo, viaggio quantum, morte e altre 41 situazioni. Quando non succede niente tornano i tuoi colori.
 
 ![La finestra di StickPulse](assets/schermata.png)
@@ -19,6 +19,8 @@ scarica il file nuovo e le impostazioni vengono copiate da sole.
 | Logitech Flight Switch Panel | le tre luci del carrello: verde, rosso, giallo | parte spento |
 | Logitech Flight Multi Panel | gli otto tasti, accesi o spenti | parte spento; mentre lo si usa le cifre dello schermo restano spente |
 | Strip LED | un colore su tutta la strip | serve un controller [MiBoxer Wi-Fi](#strip-led-con-miboxer) o un [ESP32](#strip-led-con-esp32) |
+| Tastiere, mouse e altre periferiche RGB | un colore su tutta la periferica | serve [OpenRGB](#tastiera-e-mouse-con-openrgb), che decide quali modelli funzionano |
+| Luci Philips Hue | un colore fisso nelle stanze che scegli | serve il [bridge Hue](#philips-hue); niente lampeggi |
 
 "Parte spento" vuol dire che StickPulse non lo tocca finché non lo accendi tu in **Dispositivi**. Così restano i colori messi
 da te o da altri programmi. Che cosa è stato provato davvero è scritto in [Limiti](#limiti).
@@ -61,7 +63,7 @@ per esempio scudi sotto una certa percentuale.
 Chiudendo la finestra con la X, StickPulse resta acceso tra le icone vicino all'orologio: un clic la riapre, tasto destro ed
 **Esci** lo chiude davvero. Se preferisci che la X lo chiuda, spegni **Resta acceso quando chiudi la finestra** in **Impostazioni**.
 
-In **Impostazioni** puoi far partire StickPulse con Windows, ridotto a icona, e decidere se deve aggiornarsi da solo. Le
+In **Impostazioni** puoi far partire StickPulse con Windows, già nascosto vicino all'orologio, e decidere se deve aggiornarsi da solo. Le
 versioni nuove si scaricano mentre lo usi e partono al riavvio successivo.
 
 ## Strip LED con MiBoxer
@@ -71,7 +73,7 @@ Per strip analogiche, cioè non indirizzabili. Provato con il WL5.
 1. Associa il controller all'app **Smart Life** e tienilo nella stessa rete del PC.
 2. Leggi la sua chiave, una volta sola. Serve Python: `pip install tuya-device-sharing-sdk "qrcode[pil]"`, poi
    `python strumenti/chiave_miboxer.py`. Se riassoci il controller all'app la chiave cambia e va letta di nuovo.
-3. In **Strip LED** accendi **Usa la strip** e scegli **MiBoxer Wi-Fi**. L'indirizzo lo trova da solo.
+3. In **Altre luci**, scheda **Strip LED**, accendi **Usa la strip** e scegli **MiBoxer Wi-Fi**. L'indirizzo lo trova da solo.
 
 Chiudendo StickPulse o spegnendo il PC la strip si spegne; se preferisci può tornare com'era. Se il PC si blocca si spegne da
 sola entro due minuti.
@@ -82,12 +84,33 @@ Per strip WS2812B e simili a 5 V. Tutta la strip mostra il colore della situazio
 
 1. Collega i pezzi come nello [schema elettrico](firmware/schema.svg).
 2. Con [PlatformIO](https://platformio.org) carica il programma sulla scheda: `pio run -t upload` nella cartella `firmware`.
-3. Lascia il cavo USB collegato, apri **Strip LED** e accendi **Usa la strip**.
+3. Lascia il cavo USB collegato, apri **Altre luci**, scheda **Strip LED**, e accendi **Usa la strip**.
 4. Scrivi nome e password del Wi-Fi e premi **Manda alla scheda**. L'ESP32 vede solo le reti a 2,4 GHz.
 5. Dopo una decina di secondi la pagina dice quanto ritarda il Wi-Fi e se puoi staccare il cavo.
 
 Imposta quanti LED hai e la corrente massima dell'alimentatore: la luminosità si abbassa da sola per non superarla. Quando
 StickPulse si chiude la strip si spegne entro due secondi.
+
+## Tastiera e mouse con OpenRGB
+
+[OpenRGB](https://openrgb.org) è un programma gratuito che comanda le luci di molte marche. Se un modello non compare lì,
+StickPulse non può colorarlo.
+
+1. Installa OpenRGB, aprilo e controlla che veda tastiera e mouse. Chiudi gli altri programmi che ne comandano le luci.
+2. Nella scheda **SDK Server** di OpenRGB premi **Start Server**. Deve restare aperto mentre giochi.
+3. In StickPulse apri **Altre luci**, scheda **Tastiera e mouse**, e accendi **Usa tastiera e mouse**.
+
+Tastiere, tastierini e mouse si usano da subito; il resto, come RAM o scheda video, solo se lo scegli. Quando non succede niente
+mostrano il colore standard, se ne hai scelto uno in **Colori**, altrimenti tornano com'erano.
+
+## Philips Hue
+
+1. In **Altre luci**, scheda **Philips Hue**, accendi **Usa le luci Hue** e premi **Collega il bridge**.
+2. Entro 30 secondi premi il pulsante rotondo sul bridge. Serve solo la prima volta.
+3. Scegli le stanze o le zone da usare.
+
+Le Hue mostrano un colore fisso, senza lampeggi, e cambiano al massimo una volta al secondo: il bridge non regge di più. Quando
+non succede niente tornano com'erano.
 
 ## Se qualcosa non va
 
@@ -100,7 +123,9 @@ StickPulse si chiude la strip si spegne entro due secondi.
 | I colori cambiano da soli o il pannello non risponde | Chiudi gli altri programmi che lo comandano, per esempio SimAppPro o quelli dei pannelli Logitech. |
 | Un VKB resta con l'ultimo colore | Scollegalo e ricollegalo: è l'unico modo per rimettere i colori del profilo. |
 | Il MiBoxer non si collega | Chiudi Smart Life sul telefono. Se lo hai riassociato all'app, leggi di nuovo la chiave. |
-| La strip mostra un colore per un altro | Con l'ESP32 cambia l'ordine dei colori in **Strip LED**. Con il MiBoxer scambia i fili sui morsetti, a corrente staccata. |
+| Tastiera o mouse non si colorano | Controlla che OpenRGB sia aperto con **SDK Server** acceso e che da lì i colori cambino. |
+| Il bridge Hue non si trova | Deve essere nella stessa rete del PC. |
+| La strip mostra un colore per un altro | Con l'ESP32 cambia l'ordine dei colori in **Altre luci**, scheda **Strip LED**. Con il MiBoxer scambia i fili sui morsetti, a corrente staccata. |
 
 Se non basta [apri una segnalazione](https://github.com/MrRevotv/stickpulse/issues), indicando il modello del dispositivo.
 
@@ -111,7 +136,8 @@ Se non basta [apri una segnalazione](https://github.com/MrRevotv/stickpulse/issu
 | Due basi VIRPIL VPC MongoosT-50CM3 | VIRPIL Control Panel e altri dispositivi VIRPIL |
 | La vibrazione degli Ursa Minor | I VKB |
 | Il controller MiBoxer WL5 | I pannelli Logitech |
-| Una scheda ESP32 | |
+| Una scheda ESP32 | Tastiere e mouse con OpenRGB |
+| | Le luci Philips Hue |
 
 Quello che non è stato provato segue la documentazione elencata in [Crediti](#crediti-e-licenze): dovrebbe funzionare, ma se ne hai
 uno il tuo riscontro è utile.
@@ -125,7 +151,9 @@ uno il tuo riscontro è utile.
 - Legge la telemetria ufficiale del gioco, solo da questo PC. Non manda mai comandi al gioco e non ne modifica i file.
 - Legge la passphrase della telemetria dal profilo del gioco e la usa solo per collegarsi al gioco stesso.
 - I dati di gioco non escono dal PC. Su Internet contatta solo GitHub, per gli aggiornamenti.
-- All'ESP32 o al MiBoxer, nella rete di casa, arrivano solo i colori. La chiave del MiBoxer sta in
+- All'ESP32, al MiBoxer o al bridge Hue, nella rete di casa, arrivano solo i colori. OpenRGB li riceve su questo PC.
+- La chiave del bridge Hue sta in `%APPDATA%\StickPulse\hue.json` e si usa solo nella rete di casa.
+- La chiave del MiBoxer sta in
   `%APPDATA%\StickPulse\miboxer.json`: per leggerla lo script contatta Tuya una volta, StickPulse mai.
 - La password del Wi-Fi per l'ESP32 passa dal cavo USB e resta nella scheda: StickPulse non la salva.
 - Le impostazioni stanno in `%APPDATA%\StickPulse\config.json`. Per cancellare tutto spegni **Avvia con Windows**, poi elimina
@@ -152,6 +180,7 @@ L'anteprima salva le impostazioni come il programma vero: prima di aprirla punta
 | `src/led.rs` | trova i dispositivi USB e manda i colori, con i pacchetti VIRPIL |
 | `src/vkb.rs`, `src/ursa.rs`, `src/logitech.rs` | pacchetti per VKB, Ursa Minor e pannelli Logitech |
 | `src/striscia.rs`, `src/miboxer.rs` | comandi alla strip LED, con ESP32 e con MiBoxer |
+| `src/openrgb.rs`, `src/hue.rs` | tastiere e mouse attraverso OpenRGB, luci Philips Hue |
 | `src/telemetria.rs` | collegamento al gioco, lettura della passphrase |
 | `src/arresto.rs`, `src/avvio.rs` | spegnimento e avvio insieme a Windows |
 | `src/area.rs` | l'icona vicino all'orologio e che cosa fa la X |
@@ -177,9 +206,11 @@ GitHub Actions prova, compila e pubblica; i programmi già installati si aggiorn
 - Comandi dei VKB: documentati da [pyvkb](https://github.com/ventorvar/pyvkb),
   [JoystickGobloon](https://github.com/h0useRus/JoystickGobloon) e
   [MobiFlight](https://github.com/MobiFlight/MobiFlight-Connector).
+- Comandi per tastiere e mouse: [SDK di OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB/-/blob/master/Documentation/OpenRGBSDK.md).
+- Comandi delle Hue: [API di Philips Hue](https://developers.meethue.com).
 - Protocollo dei MiBoxer (Tuya): documentato da [TinyTuya](https://github.com/jasonacox/tinytuya).
 - Caratteri [Barlow](https://github.com/jpt/barlow) ([OFL](assets/OFL-Barlow.txt)), icone [Phosphor](https://phosphoricons.com).
 - Librerie Rust: vedi [LICENZE-TERZE-PARTI.txt](LICENZE-TERZE-PARTI.txt).
 
 This project is unofficial and independent. It is neither endorsed nor supported by Roberts Space Industries or Cloud
-Imperium Games. Non è collegato nemmeno a VIRPIL Controls, VKB, WINWING, Logitech o MiBoxer. I nomi citati sono marchi dei rispettivi proprietari.
+Imperium Games. Non è collegato nemmeno a VIRPIL Controls, VKB, WINWING, Logitech, MiBoxer, OpenRGB o Philips Hue (Signify). I nomi citati sono marchi dei rispettivi proprietari.

@@ -8,7 +8,9 @@ use super::{
 use crate::{
     Stato, Tipo,
     config::{Controller, SPENTO, Scheda, Tasto, Vibrazione, regole_di_partenza},
+    hue,
     logitech::Logitech,
+    openrgb,
 };
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2};
 
@@ -117,6 +119,36 @@ fn tutte_le_pagine_si_disegnano() {
                 giro(&ctx, vec![], |ui| f.disegna(ui, &v));
             }
         }
+    }
+    // Le altre luci: spente, senza collegamento, mentre si abbina il bridge e collegate.
+    let periferiche = vec![openrgb::Periferica { nome: "Tastiera".into(), tipo: 5 }];
+    let aree = vec![hue::Area { id: "1".into(), nome: "Studio".into() }];
+    let abbina = Some(Instant::now() + Duration::from_secs(30));
+    for (attive, o, h) in [
+        (false, Default::default(), Default::default()),
+        (true, Default::default(), Default::default()),
+        (true, openrgb::Collegamento { errore: Some("rotto".into()), ..Default::default() }, hue::Collegamento { abbina, ..Default::default() }),
+        (
+            true,
+            openrgb::Collegamento { aperto: true, periferiche, ..Default::default() },
+            hue::Collegamento { dove: Some("192.168.1.2".into()), associato: true, aree, ..Default::default() },
+        ),
+    ] {
+        (f.config.openrgb.attivo, f.config.hue.attivo) = (attive, attive);
+        let collegate = o.aperto;
+        {
+            let mut s = f.condiviso.lock().unwrap();
+            (s.openrgb, s.hue, s.pausa) = (o, h, false);
+        }
+        let v = vista(&f);
+        let nuovi = problemi(&f.config, &v).iter().filter(|p| matches!(p.bottone, Some((_, Azione::Luci(l))) if l != AltraLuce::Strip)).count();
+        assert_eq!(nuovi, if attive && !collegate { 2 } else { 0 });
+        for luce in [AltraLuce::Strip, AltraLuce::OpenRgb, AltraLuce::Hue] {
+            (f.pagina, f.altra_luce) = (Pagina::Striscia, luce);
+            giro(&ctx, vec![], |ui| f.disegna(ui, &v));
+        }
+        f.pagina = Pagina::Inizio;
+        giro(&ctx, vec![], |ui| f.disegna(ui, &v));
     }
     f.pagina = Pagina::Colori;
     let v = vista(&f);

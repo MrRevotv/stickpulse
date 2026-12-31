@@ -9,9 +9,11 @@ mod avvio;
 mod config;
 mod disegni;
 mod finestra;
+mod hue;
 mod led;
 mod logitech;
 mod miboxer;
+mod openrgb;
 mod regole;
 mod simulatore;
 mod stile;
@@ -96,6 +98,8 @@ pub struct Stato {
     /// Il colore della regola in corso, None = non succede niente.
     evento: Option<Colore>,
     collegamenti: striscia::Collegamenti,
+    openrgb: openrgb::Collegamento,
+    hue: hue::Collegamento,
     prova: Option<(Regola, Instant)>,
     trova: Option<(Led, Instant)>,
     /// Il tasto di un pannello (PID) da far lampeggiare.
@@ -124,6 +128,8 @@ impl Stato {
             colore: None,
             evento: None,
             collegamenti: Default::default(),
+            openrgb: Default::default(),
+            hue: Default::default(),
             prova: None,
             trova: None,
             trova_tasto: None,
@@ -166,6 +172,8 @@ fn main() -> eframe::Result {
     aggiornamento::avvia(condiviso.clone(), exe.clone());
     striscia::avvia(condiviso.clone());
     let thread_miboxer = miboxer::avvia(condiviso.clone());
+    let thread_openrgb = openrgb::avvia(condiviso.clone());
+    let thread_hue = hue::avvia(condiviso.clone());
     arresto::avvia(condiviso.clone());
     let thread_led = led::avvia(condiviso.clone());
     let esito = finestra::apri(condiviso.clone(), config, avviso, exe.clone(), ridotto, |_| ());
@@ -177,6 +185,8 @@ fn main() -> eframe::Result {
     });
     let _ = thread_led.join();
     let _ = thread_miboxer.join();
+    let _ = thread_openrgb.join();
+    let _ = thread_hue.join();
     drop(blocco);
     if riavvia {
         let _ = std::process::Command::new(exe).spawn();

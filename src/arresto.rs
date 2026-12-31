@@ -1,6 +1,6 @@
 //! Quando Windows si spegne chiude i programmi senza passare dalla fine di `main`.
 //! Una finestra nascosta riceve l'avviso e lascia il tempo di spegnere la strip e di liberare i joystick.
-use crate::{Condiviso, area, led, miboxer};
+use crate::{Condiviso, area, hue, led, miboxer, openrgb};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     ptr::{null, null_mut},
@@ -38,7 +38,7 @@ unsafe extern "system" fn messaggi(finestra: HWND, m: u32, w: WPARAM, l: LPARAM)
                 s.esci = true;
             }
             let inizio = Instant::now();
-            while !(miboxer::finito() && led::finito()) && inizio.elapsed() < ATTESA {
+            while !(miboxer::finito() && led::finito() && openrgb::finito() && hue::finito()) && inizio.elapsed() < ATTESA {
                 thread::sleep(Duration::from_millis(10));
             }
         }

@@ -1,5 +1,5 @@
 //! Le impostazioni dell'utente, salvate in %APPDATA%\StickPulse\config.json.
-use crate::vkb;
+use crate::{openrgb::Periferica, vkb};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use std::{fs, io, io::Write, path::{Path, PathBuf}, time::Duration};
 
@@ -343,6 +343,45 @@ impl Striscia {
     }
 }
 
+/// Tastiere, mouse e altre periferiche, attraverso OpenRGB.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(default)]
+pub struct OpenRgb {
+    pub attivo: bool,
+    /// Le scelte dell'utente, per nome. Per chi manca vale `Periferica::di_partenza`.
+    pub scelte: Vec<(String, bool)>,
+}
+
+impl OpenRgb {
+    pub fn usa(&self, p: &Periferica) -> bool {
+        self.scelte.iter().find(|s| s.0 == p.nome).map_or(p.di_partenza(), |s| s.1)
+    }
+
+    pub fn scegli(&mut self, p: &Periferica, usa: bool) {
+        self.scelte.retain(|s| s.0 != p.nome);
+        self.scelte.push((p.nome.clone(), usa));
+    }
+}
+
+/// Le luci Philips Hue. La chiave del bridge sta a parte, in hue.json.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Hue {
+    pub attivo: bool,
+    /// Gli id delle stanze e delle zone da usare.
+    pub aree: Vec<String>,
+    /// Percentuale.
+    pub luminosita: u8,
+    /// L'IP del bridge, vuoto = lo cerca da solo.
+    pub indirizzo: String,
+}
+
+impl Default for Hue {
+    fn default() -> Self {
+        Hue { attivo: false, aree: vec![], luminosita: 100, indirizzo: String::new() }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Config {
@@ -365,6 +404,8 @@ pub struct Config {
     /// Quanto è accesa la luce degli Ursa Minor quando non succede niente. Percentuale.
     pub luce_ursa: u8,
     pub striscia: Striscia,
+    pub openrgb: OpenRgb,
+    pub hue: Hue,
     pub indirizzo: String,
     /// Vuota = la cerca da solo.
     pub cartella_gioco: String,
@@ -394,6 +435,8 @@ impl Default for Config {
             riposo_vkb: Colore(0, 0, 1),
             luce_ursa: 40,
             striscia: Striscia::default(),
+            openrgb: OpenRgb::default(),
+            hue: Hue::default(),
             indirizzo: "127.0.0.1:2942".into(),
             cartella_gioco: String::new(),
             aggiorna_da_solo: true,
@@ -654,6 +697,21 @@ mod prove {
         assert_eq!((c.regole[0].quando, c.regole[0].colore), (Missile, Colore(3, 0, 1)));
         assert_eq!((c.regole[0].vibrazione, c.regole[0].forza), (Vibrazione::No, 60));
         assert_eq!((c.regole.len(), &c.led[..], &c.esclusi[..]), (45, &[(Scheda::Add, 2)][..], &[17297][..]));
+    }
+
+    #[test]
+    fn le_periferiche_si_scelgono_per_nome() {
+        // Un file di quando OpenRGB e Hue non c'erano.
+        let mut c: Config = serde_json::from_str(r#"{"luce_ursa":77}"#).unwrap();
+        assert_eq!((c.luce_ursa, &c.openrgb, &c.hue), (77, &OpenRgb::default(), &Hue::default()));
+        assert!(!c.openrgb.attivo && !c.hue.attivo);
+        let [tastiera, ram] = [("Tastiera", 5), ("RAM", 1)].map(|(nome, tipo)| Periferica { nome: nome.into(), tipo });
+        assert_eq!((c.openrgb.usa(&tastiera), c.openrgb.usa(&ram)), (true, false));
+        for usa in [false, true, true] {
+            c.openrgb.scegli(&tastiera, usa);
+            c.openrgb.scegli(&ram, usa);
+            assert_eq!((c.openrgb.usa(&tastiera), c.openrgb.usa(&ram), c.openrgb.scelte.len()), (usa, usa, 2));
+        }
     }
 
     /// Una voce sbagliata non deve far perdere tutte le altre.

@@ -1,5 +1,5 @@
 //! La plancia: la barra delle pagine a sinistra e, in alto, i dispositivi con le luci che hanno adesso.
-use super::{Finestra, Pagina, pezzi::*, stato::*};
+use super::{AltraLuce, Finestra, Pagina, pezzi::*, stato::*};
 use crate::{
     Joystick,
     aggiornamento::{AUTORE, Fase, PAGINA, VERSIONE},
@@ -28,7 +28,7 @@ impl Finestra {
             (Pagina::Inizio, segni::HOUSE, "Inizio"),
             (Pagina::Colori, segni::PALETTE, "Colori"),
             (Pagina::Dispositivi, segni::JOYSTICK, "Dispositivi"),
-            (Pagina::Striscia, segni::LIGHTBULB, "Strip LED"),
+            (Pagina::Striscia, segni::LIGHTBULB, "Altre luci"),
             (Pagina::Dati, segni::GAUGE, "Dati"),
             (Pagina::Impostazioni, segni::GEAR_SIX, "Impostazioni"),
         ];
@@ -219,7 +219,7 @@ impl Finestra {
         if r.on_hover_text(&e.nome).clicked() {
             match e.joystick {
                 Some(j) => self.fai(Azione::Apri(j.pid)),
-                None => self.pagina = Pagina::Striscia,
+                None => self.fai(Azione::Luci(AltraLuce::Strip)),
             }
         }
     }

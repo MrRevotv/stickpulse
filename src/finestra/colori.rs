@@ -214,7 +214,7 @@ impl Finestra {
         }
         if self.config.striscia.attiva || v.joystick.iter().any(|j| j.tipo != Tipo::Virpil) {
             ui.add_space(4.0);
-            ui.label(tenue("Gli altri dispositivi e la strip hanno il loro colore di riposo nella loro pagina."));
+            ui.label(tenue("Pannelli, VKB, Ursa Minor e strip hanno il loro colore di riposo nella loro pagina."));
         }
     }
 }

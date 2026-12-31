@@ -1,12 +1,13 @@
 //! Che cosa sta succedendo, detto in parole semplici: luci di ogni dispositivo, primi passi, problemi.
-use super::Pagina;
+use super::{AltraLuce, Pagina};
 use crate::{
     Condiviso, Gioco, Joystick, Tipo,
     aggiornamento::Fase,
     config::{Colore, Condizione, Config, Controller, Effetto, Led, Regola, SPENTO},
     disegni::Disegno,
+    hue,
     logitech::Logitech,
-    miboxer, regole, sc,
+    miboxer, openrgb, regole, sc,
     stile::*,
     striscia::{self, Linea},
 };
@@ -26,6 +27,8 @@ pub struct Vista {
     pub usb: Linea,
     pub miboxer: Linea,
     pub scheda: Option<striscia::Scheda>,
+    pub openrgb: openrgb::Collegamento,
+    pub hue: hue::Collegamento,
     pub errore_led: Option<String>,
     pub frame: Option<sc::TelemetryStreamResponse>,
     pub aggiornamento: Fase,
@@ -50,6 +53,8 @@ impl Vista {
             usb: s.collegamenti.usb.clone(),
             miboxer: s.collegamenti.miboxer.clone(),
             scheda: s.collegamenti.scheda,
+            openrgb: s.openrgb.clone(),
+            hue: s.hue.clone(),
             errore_led: s.errore_led.clone(),
             frame: s.frame.clone(),
             aggiornamento: s.aggiornamento.clone(),
@@ -252,6 +257,7 @@ pub fn nome_umano(tipo: Tipo, nome: &str) -> String {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Azione {
     Vai(Pagina),
+    Luci(AltraLuce),
     Apri(u16),
     CercaLed,
 }
@@ -287,6 +293,8 @@ pub fn passi(c: &Config, v: &Vista) -> [Passo; 3] {
             Some(("Apri dispositivo", Azione::Apri(j.pid))),
         ),
         _ if c.striscia.attiva => fatto(titolo, "Strip LED".into()),
+        _ if c.openrgb.attivo => fatto(titolo, "Tastiera e mouse".into()),
+        _ if c.hue.attivo => fatto(titolo, "Philips Hue".into()),
         _ => manca(titolo, "Attacca il joystick o il pannello al PC: viene trovato da solo.", Some(("Vedi quali funzionano", Azione::Vai(Pagina::Dispositivi)))),
     };
 
@@ -377,7 +385,28 @@ pub fn problemi(c: &Config, v: &Vista) -> Vec<Problema> {
             testo: "La strip LED non è collegata".into(),
             rimedio: rimedio.into(),
             dettaglio: None,
-            bottone: Some(("Apri Strip LED", Azione::Vai(Pagina::Striscia))),
+            bottone: Some(("Apri Strip LED", Azione::Luci(AltraLuce::Strip))),
+        });
+    }
+    if c.openrgb.attivo && !v.openrgb.aperto {
+        p.push(Problema {
+            testo: "Tastiera e mouse non sono collegati".into(),
+            rimedio: "Apri OpenRGB e, nella scheda SDK Server, premi Start Server.".into(),
+            dettaglio: v.openrgb.errore.clone(),
+            bottone: Some(("Apri la scheda", Azione::Luci(AltraLuce::OpenRgb))),
+        });
+    }
+    if c.hue.attivo && v.hue.dove.is_none() {
+        let rimedio = if v.hue.associato {
+            "Controlla che il bridge sia acceso e nella stessa rete del PC."
+        } else {
+            "Il bridge va collegato una volta, premendo il suo pulsante."
+        };
+        p.push(Problema {
+            testo: "Le luci Philips Hue non sono collegate".into(),
+            rimedio: rimedio.into(),
+            dettaglio: v.hue.errore.clone(),
+            bottone: Some(("Apri Philips Hue", Azione::Luci(AltraLuce::Hue))),
         });
     }
     p

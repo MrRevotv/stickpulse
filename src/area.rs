@@ -11,6 +11,7 @@ use std::{
 use windows_sys::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
+        Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Shell::{
@@ -18,7 +19,7 @@ use windows_sys::{
                 SetWindowSubclass, Shell_NotifyIconW,
             },
             WindowsAndMessaging::{
-                AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetSystemMetrics, HICON, IMAGE_ICON, IsIconic, LR_SHARED, LoadImageW,
+                AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetSystemMetrics, HICON, IMAGE_ICON, IsIconic, IsWindowVisible, LR_SHARED, LoadImageW,
                 MF_STRING, PostMessageW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
                 SetForegroundWindow, SetMenuDefaultItem, ShowWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP,
                 WM_CLOSE, WM_CONTEXTMENU, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
@@ -39,6 +40,8 @@ static ACCESA: AtomicBool = AtomicBool::new(false);
 static SPIEGATA: AtomicBool = AtomicBool::new(false);
 /// Scelto "Esci": la prossima chiusura è vera.
 static USCITA: AtomicBool = AtomicBool::new(false);
+/// Partito nascosto: eframe mostra la finestra dopo il primo disegno, e lì va nascosta.
+static NASCOSTA: AtomicBool = AtomicBool::new(false);
 
 fn dati(finestra: HWND) -> NOTIFYICONDATAW {
     NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: finestra, uID: 1, ..Default::default() }
@@ -67,15 +70,27 @@ fn metti(finestra: HWND) -> bool {
 
 /// La prima volta si dice dov'è finito il programma.
 fn spiega(finestra: HWND) {
+    if SPIEGATA.swap(true, Relaxed) {
+        return;
+    }
     let mut d = dati(finestra);
     d.uFlags = NIF_INFO;
     d.dwInfoFlags = NIIF_INFO;
-    scrivi(&mut d.szInfoTitle, "StickPulse è ancora acceso");
+    scrivi(&mut d.szInfoTitle, "StickPulse è acceso");
     scrivi(&mut d.szInfo, "Lo trovi tra le icone vicino all'orologio. Per chiuderlo: tasto destro, Esci. Puoi cambiarlo in Impostazioni.");
     unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
 }
 
+/// Una finestra velata per Windows è aperta, ma non si vede né sullo schermo né nella barra.
+fn vela(finestra: HWND, si: bool) {
+    let si = si as i32;
+    unsafe { DwmSetWindowAttribute(finestra, DWMWA_CLOAK as u32, (&raw const si).cast(), size_of::<i32>() as u32) };
+}
+
 fn mostra(finestra: HWND) {
+    if NASCOSTA.swap(false, Relaxed) {
+        vela(finestra, false);
+    }
     unsafe {
         ShowWindow(finestra, if IsIconic(finestra) != 0 { SW_RESTORE } else { SW_SHOW });
         SetForegroundWindow(finestra);
@@ -118,7 +133,7 @@ unsafe extern "system" fn messaggi(finestra: HWND, m: u32, w: WPARAM, l: LPARAM,
             // Senza icona non si saprebbe come riaprirla: allora resta nella barra.
             let icona = metti(finestra);
             unsafe { ShowWindow(finestra, if icona { SW_HIDE } else { SW_MINIMIZE }) };
-            if icona && !SPIEGATA.swap(true, Relaxed) {
+            if icona {
                 spiega(finestra);
             }
             return 0;
@@ -165,6 +180,28 @@ pub fn accendi(si: bool) {
         metti(finestra);
     } else {
         unsafe { Shell_NotifyIconW(NIM_DELETE, &dati(finestra)) };
+    }
+}
+
+/// Da chiamare prima che la finestra si veda: parte nascosta. Falso se l'icona non c'è, e allora non si nasconde.
+pub fn parti_nascosta() -> bool {
+    let finestra = FINESTRA.load(Relaxed);
+    let si = !finestra.is_null() && ACCESA.load(Relaxed) && metti(finestra);
+    if si {
+        NASCOSTA.store(true, Relaxed);
+        vela(finestra, true);
+        spiega(finestra);
+    }
+    si
+}
+
+/// Da chiamare a ogni giro: finisce il lavoro di `parti_nascosta` appena eframe ha aperto la finestra.
+pub fn nascondi_all_avvio() {
+    let finestra = FINESTRA.load(Relaxed);
+    if NASCOSTA.load(Relaxed) && unsafe { IsWindowVisible(finestra) } != 0 {
+        unsafe { ShowWindow(finestra, SW_HIDE) };
+        vela(finestra, false);
+        NASCOSTA.store(false, Relaxed);
     }
 }
 

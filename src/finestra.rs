@@ -4,8 +4,10 @@ mod aggiungi;
 mod colori;
 mod dati;
 mod dispositivi;
+mod hue;
 mod impostazioni;
 mod inizio;
+mod openrgb;
 mod pezzi;
 #[cfg(test)]
 mod prove;
@@ -50,6 +52,14 @@ pub enum Pagina {
     Impostazioni,
 }
 
+/// Le schede della pagina Altre luci.
+#[derive(PartialEq, Clone, Copy, Debug)]
+pub enum AltraLuce {
+    Strip,
+    OpenRgb,
+    Hue,
+}
+
 /// L'ultima cosa tolta, finché si può rimettere.
 struct Annulla {
     testo: String,
@@ -65,6 +75,7 @@ pub struct Finestra {
     pub avviso: Option<(Color32, String)>,
     annulla: Option<Annulla>,
     pub pagina: Pagina,
+    pub altra_luce: AltraLuce,
     exe: PathBuf,
     con_windows: bool,
     /// La regola aperta nell'editor, None = il colore standard.
@@ -100,6 +111,7 @@ impl Finestra {
             avviso: None,
             annulla: None,
             pagina: Pagina::Inizio,
+            altra_luce: AltraLuce::Strip,
             exe,
             con_windows: false,
             in_vista: false,
@@ -155,7 +167,7 @@ pub fn apri(
             arresto::chiudi_anche_ridotta(cc);
             area::segui(cc, config.area_spiegata);
             area::accendi(config.resta_acceso);
-            if ridotto {
+            if ridotto && !area::parti_nascosta() {
                 cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             }
             let mut f = Finestra::nuova(condiviso, config, exe);
@@ -171,6 +183,7 @@ pub fn apri(
 impl eframe::App for Finestra {
     /// Gira anche a finestra nascosta, quando `ui` è ferma.
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        area::nascondi_all_avvio();
         if area::spiegata() && !self.config.area_spiegata {
             self.config.area_spiegata = true;
             self.da_salvare = Some(Instant::now());
@@ -234,7 +247,7 @@ impl Finestra {
                     Pagina::Inizio => pezzi::pagina(ui, "inizio", |ui| self.inizio(ui, v)),
                     Pagina::Colori => self.colori(ui, v),
                     Pagina::Dispositivi => pezzi::pagina(ui, "dispositivi", |ui| self.dispositivi(ui, v)),
-                    Pagina::Striscia => pezzi::pagina(ui, "strip", |ui| self.striscia(ui, v)),
+                    Pagina::Striscia => pezzi::pagina(ui, "altre-luci", |ui| self.altre_luci(ui, v)),
                     Pagina::Dati => pezzi::pagina(ui, "dati", |ui| self.dati(ui, v)),
                     Pagina::Impostazioni => pezzi::pagina(ui, "impostazioni", |ui| self.impostazioni(ui, v)),
                 }
