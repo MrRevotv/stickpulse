@@ -7,7 +7,9 @@ mod dispositivi;
 mod hue;
 mod impostazioni;
 mod inizio;
+mod luci;
 mod openrgb;
+mod personali;
 mod pezzi;
 #[cfg(test)]
 mod prove;
@@ -78,6 +80,10 @@ pub struct Finestra {
     pub altra_luce: AltraLuce,
     exe: PathBuf,
     con_windows: bool,
+    /// In Colori: falso = le situazioni, vero = le luci.
+    pub per_luci: bool,
+    /// Aperti i colori diversi per luce: restano aperti passando da una situazione all'altra.
+    pub diversi: bool,
     /// La regola aperta nell'editor, None = il colore standard.
     pub scelta: Option<Condizione>,
     /// Quello scelto da un'altra pagina va fatto vedere, anche se è più in basso.
@@ -91,6 +97,10 @@ pub struct Finestra {
     pub situazione: Option<Condizione>,
     /// Il numero di LED che si sta provando su un VKB.
     led_a_mano: u8,
+    /// Il LED di cui si sta scegliendo il colore, None = tutti insieme.
+    led_personale: Option<Led>,
+    /// Il colore con cui si dipingono tastiera e PC.
+    pennello: [u8; 3],
     /// La finestrella che aggiunge una situazione.
     aggiunta: Option<Aggiunta>,
     /// In pausa i dispositivi sono liberi e non si vedono più: si ricordano gli ultimi.
@@ -114,12 +124,16 @@ impl Finestra {
             altra_luce: AltraLuce::Strip,
             exe,
             con_windows: false,
+            per_luci: false,
+            diversi: false,
             in_vista: false,
             aperto: None,
             ricerca: None,
             tasto: None,
             situazione: None,
             led_a_mano: 1,
+            led_personale: None,
+            pennello: [0, 0, 255],
             aggiunta: None,
             ultimi: vec![],
             rete: Default::default(),
@@ -264,8 +278,19 @@ impl Finestra {
         }
     }
 
+    /// Una situazione come la si vedrebbe nel gioco, con le scelte di ogni luce.
     fn prova(&self, r: &Regola) {
-        self.condiviso.lock().unwrap().prova = Some((r.clone(), Instant::now() + DURATA_PROVA));
+        self.avvia_prova(r, false);
+    }
+
+    /// Le luci in sé, per sapere se funzionano: si accendono anche quelle che non seguono il gioco.
+    fn prova_luci(&self, r: &Regola) {
+        self.avvia_prova(r, true);
+    }
+
+    fn avvia_prova(&self, r: &Regola, grezza: bool) {
+        let mut s = self.condiviso.lock().unwrap();
+        (s.prova, s.prova_grezza) = (Some((r.clone(), Instant::now() + DURATA_PROVA)), grezza);
     }
 
     fn avvisi(&mut self, ui: &mut Ui) {

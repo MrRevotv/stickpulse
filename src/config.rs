@@ -1,5 +1,5 @@
 //! Le impostazioni dell'utente, salvate in %APPDATA%\StickPulse\config.json.
-use crate::{openrgb::Periferica, vkb};
+use crate::{openrgb::Periferica, reazioni::{Eccezione, Luce, Reazione}, vkb};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use std::{fs, io, io::Write, path::{Path, PathBuf}, time::Duration};
 
@@ -273,7 +273,7 @@ fn forza_di_partenza() -> u8 {
 }
 
 /// Salta le voci scritte male o di una versione più nuova, invece di buttare via tutto il file.
-fn comprensibili<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
+pub fn comprensibili<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
     let voci = Vec::<serde_json::Value>::deserialize(d)?;
     Ok(voci.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect())
 }
@@ -343,6 +343,58 @@ impl Striscia {
     }
 }
 
+/// I colori scelti dall'utente per i LED di un joystick, a parte dal gioco.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(default)]
+pub struct Personale {
+    pub pid: u16,
+    pub colori: Vec<(Led, Colore)>,
+}
+
+impl Personale {
+    pub fn colore(&self, led: Led) -> Option<Colore> {
+        self.colori.iter().find(|c| c.0 == led).map(|c| c.1)
+    }
+
+    pub fn colora(&mut self, led: Led, colore: Option<Colore>) {
+        self.colori.retain(|c| c.0 != led);
+        self.colori.extend(colore.map(|c| (led, c)));
+    }
+}
+
+/// Lo stesso per una periferica di OpenRGB, che ha tutti i colori e si riconosce dal nome.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(default)]
+pub struct PersonalePc {
+    pub nome: String,
+    /// Spento si tiene da parte: riaccendendolo il disegno c'è ancora.
+    pub attivo: bool,
+    /// Per numero di zona, un colore per LED.
+    pub zone: Vec<(u32, Vec<[u8; 3]>)>,
+}
+
+impl PersonalePc {
+    /// I LED aggiunti dopo sono come l'ultimo, quelli di una zona mai colorata sono spenti.
+    pub fn led(&self, zona: u32, i: usize) -> [u8; 3] {
+        let colori = self.zone.iter().find(|z| z.0 == zona).map(|z| &z.1[..]).unwrap_or_default();
+        colori.get(i).or(colori.last()).copied().unwrap_or_default()
+    }
+
+    pub fn colora_zona(&mut self, zona: u32, quanti: usize, colore: [u8; 3]) {
+        self.zone.retain(|z| z.0 != zona);
+        self.zone.push((zona, vec![colore; quanti]));
+    }
+
+    pub fn colora_led(&mut self, zona: u32, quanti: usize, i: usize, colore: [u8; 3]) {
+        let mut colori: Vec<_> = (0..quanti).map(|n| self.led(zona, n)).collect();
+        if let Some(c) = colori.get_mut(i) {
+            *c = colore;
+        }
+        self.zone.retain(|z| z.0 != zona);
+        self.zone.push((zona, colori));
+    }
+}
+
 /// Tastiere, mouse e altre periferiche, attraverso OpenRGB.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
 #[serde(default)]
@@ -350,6 +402,13 @@ pub struct OpenRgb {
     pub attivo: bool,
     /// Le scelte dell'utente, per nome. Per chi manca vale `Periferica::di_partenza`.
     pub scelte: Vec<(String, bool)>,
+    /// Quanti LED ci sono sui connettori che non lo sanno da soli: periferica, zona e numero.
+    pub misure: Vec<(String, String, u32)>,
+    #[serde(deserialize_with = "comprensibili")]
+    pub personali: Vec<PersonalePc>,
+    /// La luminosità in percentuale, per nome. Per chi manca è piena.
+    #[serde(deserialize_with = "comprensibili")]
+    pub luminosita: Vec<(String, u8)>,
 }
 
 impl OpenRgb {
@@ -360,6 +419,41 @@ impl OpenRgb {
     pub fn scegli(&mut self, p: &Periferica, usa: bool) {
         self.scelte.retain(|s| s.0 != p.nome);
         self.scelte.push((p.nome.clone(), usa));
+    }
+
+    pub fn personale(&self, nome: &str) -> Option<&PersonalePc> {
+        self.personali.iter().find(|p| p.nome == nome && p.attivo)
+    }
+
+    pub fn personale_mut(&mut self, nome: &str) -> Option<&mut PersonalePc> {
+        self.personali.iter_mut().find(|p| p.nome == nome && p.attivo)
+    }
+
+    pub fn usa_personale(&mut self, nome: &str, attivo: bool) {
+        match self.personali.iter_mut().find(|p| p.nome == nome) {
+            Some(p) => p.attivo = attivo,
+            None => self.personali.push(PersonalePc { nome: nome.into(), attivo, ..Default::default() }),
+        }
+    }
+
+    pub fn luminosita(&self, nome: &str) -> u8 {
+        self.luminosita.iter().find(|l| l.0 == nome).map_or(100, |l| l.1.min(100))
+    }
+
+    pub fn imposta_luminosita(&mut self, nome: &str, quanta: u8) {
+        self.luminosita.retain(|l| l.0 != nome);
+        if quanta < 100 {
+            self.luminosita.push((nome.into(), quanta));
+        }
+    }
+
+    pub fn misura(&self, p: &Periferica, zona: &str) -> Option<u32> {
+        self.misure.iter().find(|m| m.0 == p.nome && m.1 == zona).map(|m| m.2)
+    }
+
+    pub fn imposta_misura(&mut self, p: &Periferica, zona: &str, quanti: u32) {
+        self.misure.retain(|m| !(m.0 == p.nome && m.1 == zona));
+        self.misure.push((p.nome.clone(), zona.into(), quanti));
     }
 }
 
@@ -372,13 +466,15 @@ pub struct Hue {
     pub aree: Vec<String>,
     /// Percentuale.
     pub luminosita: u8,
+    /// Il colore quando non succede niente, None = com'erano.
+    pub riposo: Option<Colore>,
     /// L'IP del bridge, vuoto = lo cerca da solo.
     pub indirizzo: String,
 }
 
 impl Default for Hue {
     fn default() -> Self {
-        Hue { attivo: false, aree: vec![], luminosita: 100, indirizzo: String::new() }
+        Hue { attivo: false, aree: vec![], luminosita: 100, riposo: None, indirizzo: String::new() }
     }
 }
 
@@ -397,6 +493,11 @@ pub struct Config {
     pub pannelli: Vec<u16>,
     #[serde(deserialize_with = "comprensibili")]
     pub tasti: Vec<Tasto>,
+    #[serde(deserialize_with = "comprensibili")]
+    pub personali: Vec<Personale>,
+    /// Le luci che non reagiscono al gioco come le altre.
+    #[serde(deserialize_with = "comprensibili")]
+    pub reazioni: Vec<Reazione>,
     /// I LED da usare sui VKB (PID e numero). Per un PID che manca si usano quelli noti.
     pub led_vkb: Vec<(u16, u8)>,
     /// Il colore dei VKB quando non succede niente: non sanno tornare da soli a quelli del profilo.
@@ -431,6 +532,8 @@ impl Default for Config {
             esclusi: vec![],
             pannelli: vec![],
             tasti: vec![],
+            personali: vec![],
+            reazioni: vec![],
             led_vkb: vec![],
             riposo_vkb: Colore(0, 0, 1),
             luce_ursa: 40,
@@ -558,6 +661,7 @@ impl Config {
                 if !testo.contains("\"led_visti\"") {
                     (c.led_visti, c.gioco_visto) = (true, true);
                 }
+                c.converti_solo(&testo);
                 c.sistema();
                 (c, None)
             }
@@ -567,6 +671,21 @@ impl Config {
                 let _ = fs::rename(&file, &copia);
                 let avviso = format!("Impostazioni rovinate ({e}), copia in {}", copia.display());
                 (Config::default(), Some(avviso))
+            }
+        }
+    }
+
+    /// Nelle versioni di prova dopo la 1.4.0 chi non seguiva il gioco era segnato con "solo", luce per luce.
+    fn converti_solo(&mut self, testo: &str) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(testo.trim_start_matches('\u{FEFF}')) else { return };
+        let elenco = |v: &serde_json::Value| v.as_array().cloned().unwrap_or_default();
+        let mut luci = vec![(Some(Luce::Strip), v["striscia"].clone()), (Some(Luce::Hue), v["hue"].clone())];
+        luci.extend(elenco(&v["personali"]).into_iter().map(|p| (p["pid"].as_u64().map(|n| Luce::Joystick(n as u16)), p)));
+        luci.extend(elenco(&v["openrgb"]["personali"]).into_iter().map(|p| (p["nome"].as_str().map(|n| Luce::Pc(n.into())), p)));
+        for (luce, vecchia) in luci {
+            if let Some(luce) = luce.filter(|_| vecchia["solo"] == true) {
+                let mia = self.reazione(&luce);
+                self.imposta_reazione(Reazione { segue: false, ..mia });
             }
         }
     }
@@ -584,18 +703,47 @@ impl Config {
                 self.regole.push(r);
             }
         }
+        let mut luci = vec![];
+        self.reazioni.retain(|r| {
+            let nuova = !luci.contains(&r.luce);
+            luci.push(r.luce.clone());
+            nuova
+        });
         self.led.retain(|(s, n)| (1..=s.quanti()).contains(n));
         self.tasti.retain(|t| (1..=t.led.0.quanti()).contains(&t.led.1));
         let regole = self.regole.iter_mut().chain(self.tasti.iter_mut().flat_map(|t| &mut t.situazioni));
         let mut colori: Vec<&mut Colore> = regole.flat_map(|r| [&mut r.colore, &mut r.alterna]).collect();
         colori.extend([&mut self.riposo_vkb, &mut self.striscia.riposo]);
         colori.extend(&mut self.standard);
+        colori.extend(&mut self.hue.riposo);
+        colori.extend(self.personali.iter_mut().flat_map(|p| &mut p.colori).map(|c| &mut c.1));
+        colori.extend(self.reazioni.iter_mut().flat_map(|r| &mut r.eccezioni).filter_map(|e| match &mut e.1 {
+            Eccezione::Colore(c) => Some(c),
+            Eccezione::Ignora => None,
+        }));
         for c in colori {
             *c = Colore(c.0.min(3), c.1.min(3), c.2.min(3));
         }
         for c in self.tasti.iter_mut().filter_map(|t| t.riposo.as_mut()) {
             *c = Colore(c.0.min(3), c.1.min(3), c.2.min(3));
         }
+    }
+
+    pub fn personale(&self, pid: u16) -> Option<&Personale> {
+        self.personali.iter().find(|p| p.pid == pid)
+    }
+
+    pub fn personale_mut(&mut self, pid: u16) -> &mut Personale {
+        let i = self.personali.iter().position(|p| p.pid == pid).unwrap_or_else(|| {
+            self.personali.push(Personale { pid, ..Default::default() });
+            self.personali.len() - 1
+        });
+        &mut self.personali[i]
+    }
+
+    /// Il colore di un LED quando non succede niente: il suo, o quello di tutti.
+    pub fn a_riposo(&self, pid: u16, led: Led) -> Option<Colore> {
+        self.personale(pid).and_then(|p| p.colore(led)).or(self.standard)
     }
 
     /// I LED da usare su un VKB, al massimo quattro.
@@ -705,7 +853,7 @@ mod prove {
         let mut c: Config = serde_json::from_str(r#"{"luce_ursa":77}"#).unwrap();
         assert_eq!((c.luce_ursa, &c.openrgb, &c.hue), (77, &OpenRgb::default(), &Hue::default()));
         assert!(!c.openrgb.attivo && !c.hue.attivo);
-        let [tastiera, ram] = [("Tastiera", 5), ("RAM", 1)].map(|(nome, tipo)| Periferica { nome: nome.into(), tipo });
+        let [tastiera, ram] = [("Tastiera", 5), ("RAM", 1)].map(|(nome, tipo)| Periferica { nome: nome.into(), tipo, ..Default::default() });
         assert_eq!((c.openrgb.usa(&tastiera), c.openrgb.usa(&ram)), (true, false));
         for usa in [false, true, true] {
             c.openrgb.scegli(&tastiera, usa);
@@ -733,6 +881,33 @@ mod prove {
         let (c, avviso) = Config::leggi(file.clone(), &file);
         assert!(c == Config::default() && avviso.is_some() && !file.exists());
         fs::remove_file(file.with_extension("rotto.json")).unwrap();
+    }
+
+    #[test]
+    fn chi_non_seguiva_il_gioco_continua_a_non_seguirlo() {
+        let testo = r#"{"hue":{"solo":true},"striscia":{"solo":false},"personali":[{"pid":7,"solo":true}],
+            "openrgb":{"personali":[{"nome":"A","solo":true},{"nome":"B","solo":false}]}}"#;
+        let mut c: Config = serde_json::from_str(testo).unwrap();
+        c.converti_solo(testo);
+        let luci = [Luce::Hue, Luce::Strip, Luce::Joystick(7), Luce::Pc("A".into()), Luce::Pc("B".into())];
+        assert_eq!(luci.map(|l| c.reazione(&l).segue), [false, true, false, false, true]);
+    }
+
+    #[test]
+    fn le_reazioni_scritte_a_mano_si_sistemano() {
+        let testo = r#"{"reazioni":[
+            {"luce":{"Joystick":7},"lampeggia":false,"eccezioni":[["Missile",{"Colore":[9,0,1]}],["Boh","Ignora"],["Nav","Ignora"]]},
+            {"luce":"DelFuturo","segue":false},
+            {"luce":{"Joystick":7},"segue":false},
+            {"luce":{"Pc":"Dissipatore"},"segue":false}]}"#;
+        let mut c: Config = serde_json::from_str(testo).unwrap();
+        c.sistema();
+        let eccezioni = vec![(Missile, Eccezione::Colore(Colore(3, 0, 1))), (Nav, Eccezione::Ignora)];
+        let attese = [
+            Reazione { lampeggia: false, eccezioni, ..Reazione::di_partenza(Luce::Joystick(7)) },
+            Reazione { segue: false, ..Reazione::di_partenza(Luce::Pc("Dissipatore".into())) },
+        ];
+        assert_eq!(c.reazioni, attese);
     }
 
     #[test]

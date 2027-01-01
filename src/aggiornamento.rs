@@ -101,7 +101,7 @@ pub fn avvia(condiviso: Condiviso, exe: PathBuf) {
     });
 }
 
-fn agente(solo_https: bool) -> Agent {
+pub fn agente(solo_https: bool) -> Agent {
     // Usa TLS e certificati di Windows.
     let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
     Agent::config_builder()
@@ -113,9 +113,14 @@ fn agente(solo_https: bool) -> Agent {
         .into()
 }
 
-fn scarica(agente: &Agent, url: &str, massimo: u64) -> Result<Vec<u8>, ureq::Error> {
+pub fn scarica(agente: &Agent, url: &str, massimo: u64) -> Result<Vec<u8>, ureq::Error> {
     let mut r = agente.get(url).header("User-Agent", "stickpulse").call()?;
     r.body_mut().with_config().limit(massimo).read_to_vec()
+}
+
+/// In esadecimale minuscolo.
+pub fn impronta(byte: &[u8]) -> String {
+    byte.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn giro(
@@ -155,8 +160,7 @@ fn giro(
     scritto.map_err(|e| format!("Non posso scrivere accanto al programma: {e}"))?;
     di(Fase::Scarico(nuova.clone()));
     let dati = scarica(agente, &file.browser_download_url, MASSIMO).map_err(|e| format!("Download non riuscito: {e}"))?;
-    let impronta: String = Sha256::digest(&dati).iter().map(|b| format!("{b:02x}")).collect();
-    if !impronta.eq_ignore_ascii_case(atteso) || !dati.starts_with(b"MZ") {
+    if !impronta(&Sha256::digest(&dati)).eq_ignore_ascii_case(atteso) || !dati.starts_with(b"MZ") {
         return Err("Il file scaricato è rovinato, non lo installo".into());
     }
     sostituisci(exe, &dati).map_err(|e| format!("Non riesco a sostituire il programma: {e}"))?;

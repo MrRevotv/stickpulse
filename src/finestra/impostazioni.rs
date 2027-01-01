@@ -63,7 +63,7 @@ impl Finestra {
                 ui.add_space(12.0);
                 ui.hyperlink_to(format!("{}  Segnala un problema", segni::WARNING), format!("{PAGINA}/issues"));
             });
-            ui.label(tenue("Legge soltanto la telemetria del gioco, che resta su questo PC. Su Internet contatta solo GitHub, per gli aggiornamenti."));
+            ui.label(tenue("Legge soltanto la telemetria del gioco, che resta su questo PC. Su Internet contatta solo GitHub, per gli aggiornamenti, e Codeberg, se chiedi di scaricare OpenRGB."));
             ui.label(tenue(
                 "Progetto gratuito, indipendente e non ufficiale: non è approvato né supportato da Roberts Space Industries, Cloud Imperium Games, VIRPIL Controls, WINWING, VKB, Logitech, Philips Hue o OpenRGB.",
             ));

@@ -1,6 +1,6 @@
 //! La scheda delle luci Philips Hue: collegamento al bridge, stanze, luminosità.
-use super::{Finestra, pezzi::*, stato::*};
-use crate::stile::*;
+use super::{Finestra, luci::{come_reagisce, i_tuoi_colori}, pezzi::*, stato::*};
+use crate::{config::Colore, reazioni::Luce, stile::*};
 use eframe::egui::{Margin, Slider, TextEdit, Ui};
 use std::time::{Duration, Instant};
 
@@ -52,7 +52,23 @@ impl Finestra {
                 ui.label("Luminosità");
                 ui.add(Slider::new(&mut c.luminosita, 1..=100).suffix("%"));
             });
-            ui.label(tenue("Le Hue sono più lente dei joystick: mostrano il colore fisso, senza lampeggiare. Poi tornano com'erano."));
+            ui.label(tenue("Le Hue sono più lente dei joystick: cambiano colore ma non lampeggiano."));
+        });
+        scheda(ui, |ui| {
+            ui.heading("Nel gioco");
+            come_reagisce(ui, &mut self.config, &Luce::Hue, true);
+            i_tuoi_colori(ui, &self.config, &Luce::Hue);
+            let c = &mut self.config.hue;
+            let mut fisso = c.riposo.is_some();
+            if opzione(ui, &mut fisso, "Un colore scelto da te", "Da spento le luci tornano com'erano") {
+                c.riposo = fisso.then_some(Colore(0, 0, 3));
+            }
+            if let Some(colore) = &mut c.riposo {
+                ui.scope(|ui| {
+                    ui.set_max_width(376.0);
+                    scegli_colore(ui, "riposo", colore);
+                });
+            }
         });
     }
 

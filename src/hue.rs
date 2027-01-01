@@ -4,9 +4,9 @@
 //! la chiave resta in %APPDATA%\StickPulse\hue.json. Le Hue non reggono i lampeggi (circa un cambio al secondo per stanza),
 //! quindi ogni situazione mostra il suo colore fisso, e quando finisce le luci tornano com'erano.
 use crate::{
-    Condiviso, Stato,
-    config::{Colore, Config, Effetto, SPENTO, Striscia},
-    miboxer, striscia,
+    Condiviso,
+    config::{Colore, Config, SPENTO, Striscia},
+    miboxer, reazioni, striscia,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -355,15 +355,6 @@ struct Voluto {
     colore: Option<Colore>,
 }
 
-/// Il colore della situazione in corso, senza il lampeggio.
-fn colore_fisso(s: &Stato) -> Option<Colore> {
-    let r = match &s.prova {
-        Some((r, _)) => r,
-        None => s.config.regole.iter().find(|r| Some(r.quando) == s.attiva)?,
-    };
-    Some(if r.colore == SPENTO && r.effetto != Effetto::Fisso { r.alterna } else { r.colore })
-}
-
 fn voluto(condiviso: &Condiviso) -> Voluto {
     let s = condiviso.lock().unwrap();
     let c = &s.config.hue;
@@ -374,7 +365,7 @@ fn voluto(condiviso: &Condiviso) -> Voluto {
         pausa: s.pausa,
         aree: c.aree.clone(),
         luminosita: c.luminosita,
-        colore: colore_fisso(&s).filter(|_| attivo && !s.pausa),
+        colore: s.evento_per(&reazioni::Luce::Hue).or(c.riposo).filter(|_| attivo && !s.pausa),
     }
 }
 
@@ -550,7 +541,11 @@ fn abbina(condiviso: &Condiviso, casa: &Casa, trovato: &mut Option<(Ipv4Addr, St
 #[cfg(test)]
 mod prove {
     use super::*;
-    use crate::config::{Condizione, regole_di_partenza};
+    use crate::{
+        Stato,
+        config::{Condizione, Effetto, regole_di_partenza},
+        reazioni::Reazione,
+    };
     use std::{
         io::{Read, Write},
         net::TcpListener,
@@ -768,6 +763,21 @@ mod prove {
         stato.lock().unwrap().attiva = None;
         rimesse();
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+
+        // Se smettono di seguire il gioco a situazione in corso tornano com'erano, e riprendendo si ricolorano.
+        let segui = |segue| {
+            let r = Reazione { segue, ..Reazione::di_partenza(reazioni::Luce::Hue) };
+            stato.lock().unwrap().config.imposta_reazione(r);
+        };
+        stato.lock().unwrap().attiva = Some(Condizione::Missile);
+        assert_eq!(prossimo().0, "grouped_light/g1");
+        segui(false);
+        rimesse();
+        assert!(rx.recv_timeout(Duration::from_millis(1200)).is_err());
+        segui(true);
+        assert_eq!(prossimo().1, comando(Colore(3, 0, 0), 100));
+        stato.lock().unwrap().attiva = None;
+        rimesse();
 
         // Uscendo nel mezzo di una situazione non si aspetta.
         stato.lock().unwrap().attiva = Some(Condizione::Missile);

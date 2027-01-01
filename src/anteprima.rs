@@ -1,13 +1,15 @@
 //! Solo per lo sviluppo: la finestra con dispositivi e dati finti, senza toccare USB, gioco, rete o registro.
 //! `cargo run -- --anteprima dispositivi`: il nome è quello della pagina, poi gli stati che interessano,
-//! per esempio `inizio-vuoto`, `colori-aggiungi`, `dispositivi-vkb`, `strip-esp32-pausa` (tutti in fondo a questo file). Le impostazioni finiscono in %APPDATA%: usarne uno finto.
+//! per esempio `inizio-vuoto`, `colori-aggiungi`, `colori-luci-openrgb-hue-diverse`, `colori-scudi-diverse-aperti`, `dispositivi-vkb`, `strip-esp32-pausa` (tutti in fondo a questo file). Le impostazioni finiscono in %APPDATA%: usarne uno finto.
 use crate::{
     Gioco, Joystick, Stato, Tipo,
     aggiornamento::Fase,
     config::{Colore, Condizione, Config, Controller, Scheda, Tasto, regole_di_partenza},
     finestra::{self, AltraLuce, Finestra, Pagina, Per},
     hue, logitech::Logitech,
-    openrgb, sc, stile, striscia,
+    openrgb,
+    reazioni::{Eccezione, Luce, Reazione},
+    sc, stile, striscia,
 };
 use std::time::{Duration, Instant};
 
@@ -44,6 +46,31 @@ pub fn apri(pagina: &str) -> eframe::Result {
         config.pannelli.clear();
     }
     config.openrgb.attivo = ha("openrgb");
+    if ha("disegno") {
+        config.openrgb.usa_personale("Corsair K70 RGB", true);
+        if let Some(p) = config.openrgb.personale_mut("Corsair K70 RGB") {
+            let z = tastiera();
+            (0..z.led).for_each(|i| p.colora_led(0, z.led as usize, i as usize, [(i * 2) as u8, 40, 255 - (i * 2) as u8]));
+        }
+        for (led, colore) in config.led.clone().into_iter().zip([Colore(0, 3, 0), Colore(3, 0, 3)]) {
+            [0x8390, 0x4391].iter().for_each(|pid| config.personale_mut(*pid).colora(led, Some(colore)));
+        }
+    }
+    config.openrgb.scelte = vec![("MSI MAG X870".into(), ha("tutte") || ha("diverse"))];
+    // Ogni luce a modo suo.
+    if ha("diverse") {
+        config.openrgb.scelte.push(("Corsair K70 RGB".into(), true));
+        let pc = |nome: &str| Luce::Pc(nome.into());
+        let r = |luce, segue, eccezioni| Reazione { luce, segue, lampeggia: false, eccezioni };
+        config.reazioni = vec![
+            r(Luce::Strip, true, vec![(Condizione::ScudiBassi, Eccezione::Colore(Colore(0, 1, 3))), (Condizione::Missile, Eccezione::Ignora)]),
+            r(pc("MSI MAG X870"), true, vec![(Condizione::ScudiBassi, Eccezione::Ignora)]),
+            r(pc("Logitech G502 X Plus"), false, vec![]),
+        ];
+    }
+    if ha("bianco") {
+        config.regole.iter_mut().filter(|r| r.quando == Condizione::ScudiBassi).for_each(|r| r.colore = Colore(3, 3, 3));
+    }
     config.hue.attivo = ha("hue");
     config.hue.aree = vec!["1".into()];
     let condiviso = Stato::nuovo(config.clone());
@@ -84,6 +111,18 @@ pub fn apri(pagina: &str) -> eframe::Result {
     finestra::apri(condiviso, config, None, Default::default(), false, move |f| prepara(f, &nome))
 }
 
+/// Una mappa come quelle delle tastiere, con qualche buco.
+fn tastiera() -> openrgb::Zona {
+    let mut n = 0;
+    let mappa = (0..6 * 21).map(|i| {
+        let buco = matches!(i % 21, 14) || i / 21 == 5 && matches!(i % 21, 3..=5 | 7..=9);
+        n += !buco as u32;
+        if buco { u32::MAX } else { n - 1 }
+    });
+    let mappa: Vec<u32> = mappa.collect();
+    openrgb::Zona { nome: "Keyboard".into(), minimo: n, massimo: n, led: n, larga: 21, mappa, ..Default::default() }
+}
+
 /// Quello che arriva dagli altri thread.
 fn stati(condiviso: &crate::Condiviso, ha: &impl Fn(&str) -> bool) {
     let mut s = condiviso.lock().unwrap();
@@ -97,8 +136,16 @@ fn stati(condiviso: &crate::Condiviso, ha: &impl Fn(&str) -> bool) {
     }
     if ha("openrgb") && !ha("persa") {
         let periferiche = [("Logitech G502 X Plus", 6), ("Corsair K70 RGB", 5), ("MSI MAG X870", 0)];
-        let periferiche = periferiche.map(|(nome, tipo)| openrgb::Periferica { nome: nome.into(), tipo }).to_vec();
-        s.openrgb = openrgb::Collegamento { aperto: true, errore: None, periferiche };
+        let zone = |tipo| match tipo {
+            0 => vec![openrgb::Zona::finta("JRAINBOW1", 200, 24)],
+            5 => vec![tastiera()],
+            _ => vec![],
+        };
+        let periferiche = periferiche.map(|(nome, tipo)| openrgb::Periferica { nome: nome.into(), tipo, zone: zone(tipo), led: vec![] }).to_vec();
+        s.openrgb = openrgb::Collegamento { aperto: true, periferiche };
+    }
+    if ha("persa") {
+        s.programma_openrgb = openrgb::programma::Fase::Manca;
     }
     if ha("abbina") {
         s.hue.abbina = Some(Instant::now() + Duration::from_secs(30));
@@ -122,9 +169,6 @@ fn stati(condiviso: &crate::Condiviso, ha: &impl Fn(&str) -> bool) {
     if ha("ricerca") {
         s.trova = Some(((Scheda::Extra, 3), Instant::now()));
     }
-    if ha("bianco") {
-        (s.evento, s.colore) = (Some(Colore(3, 3, 3)), Some(Colore(3, 3, 3)));
-    }
 }
 
 /// Il punto della finestra da mostrare.
@@ -144,6 +188,7 @@ fn prepara(f: &mut Finestra, nome: &str) {
     if ha("hue") {
         f.altra_luce = AltraLuce::Hue;
     }
+    (f.per_luci, f.diversi) = (ha("luci"), ha("aperti"));
     if ha("standard") {
         f.scelta = None;
     }

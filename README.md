@@ -19,7 +19,7 @@ scarica il file nuovo e le impostazioni vengono copiate da sole.
 | Logitech Flight Switch Panel | le tre luci del carrello: verde, rosso, giallo | parte spento |
 | Logitech Flight Multi Panel | gli otto tasti, accesi o spenti | parte spento; mentre lo si usa le cifre dello schermo restano spente |
 | Strip LED | un colore su tutta la strip | serve un controller [MiBoxer Wi-Fi](#strip-led-con-miboxer) o un [ESP32](#strip-led-con-esp32) |
-| Tastiere, mouse e altre periferiche RGB | un colore su tutta la periferica | serve [OpenRGB](#tastiera-e-mouse-con-openrgb), che decide quali modelli funzionano |
+| Tastiere, mouse, componenti del PC e altre periferiche RGB | un colore su tutta la periferica | con [OpenRGB](#tastiera-mouse-e-pc-con-openrgb), che StickPulse scarica da solo e che decide quali modelli funzionano |
 | Luci Philips Hue | un colore fisso nelle stanze che scegli | serve il [bridge Hue](#philips-hue); niente lampeggi |
 
 "Parte spento" vuol dire che StickPulse non lo tocca finché non lo accendi tu in **Dispositivi**. Così restano i colori messi
@@ -91,17 +91,54 @@ Per strip WS2812B e simili a 5 V. Tutta la strip mostra il colore della situazio
 Imposta quanti LED hai e la corrente massima dell'alimentatore: la luminosità si abbassa da sola per non superarla. Quando
 StickPulse si chiude la strip si spegne entro due secondi.
 
-## Tastiera e mouse con OpenRGB
+## I tuoi colori, a parte dal gioco
 
-[OpenRGB](https://openrgb.org) è un programma gratuito che comanda le luci di molte marche. Se un modello non compare lì,
-StickPulse non può colorarlo.
+Di partenza tutte le luci reagiscono allo stesso modo. Per cambiarle apri **Colori**, scheda **Luci**: c'è una riga per ogni luce in
+uso, con due interruttori.
 
-1. Installa OpenRGB, aprilo e controlla che veda tastiera e mouse. Chiudi gli altri programmi che ne comandano le luci.
-2. Nella scheda **SDK Server** di OpenRGB premi **Start Server**. Deve restare aperto mentre giochi.
-3. In StickPulse apri **Altre luci**, scheda **Tastiera e mouse**, e accendi **Usa tastiera e mouse**.
+- **Segue il gioco**: da spento la luce resta sempre come quando non succede niente.
+- **Lampeggia**: da spento la luce cambia colore ma resta fissa. Così, per esempio, con un missile in arrivo lampeggiano i joystick
+  mentre scheda madre e scheda video cambiano solo colore: basta premere **Solo i joystick**.
 
-Tastiere, tastierini e mouse si usano da subito; il resto, come RAM o scheda video, solo se lo scegli. Quando non succede niente
-mostrano il colore standard, se ne hai scelto uno in **Colori**, altrimenti tornano com'erano.
+Gli stessi interruttori sono nella pagina di ogni luce. **Rimetti tutte uguali** torna al punto di partenza.
+
+Per una sola situazione apri la situazione e premi **Colori diversi per luce**: ogni luce può fare come le altre, avere un colore suo
+o non reagire.
+
+I pannelli non ci sono, perché si regolano tasto per tasto. Le Philips Hue non lampeggiano mai.
+
+Ogni dispositivo può anche avere colori scelti da te, che si vedono quando non succede niente, anche a gioco chiuso. Se non segue il
+gioco si vedono sempre.
+
+| Dispositivo | Dove | Che cosa si sceglie |
+|---|---|---|
+| VIRPIL e VKB | **Dispositivi** | un colore per ogni LED usato, diverso per ogni joystick |
+| Pannelli | **Dispositivi** | un colore per ogni tasto |
+| Ursa Minor | **Dispositivi** | l'intensità: la luce è solo bianca |
+| Tastiera, mouse e PC | **Altre luci** | ogni LED, dipingendo la griglia, con qualunque colore, e la luminosità di ogni periferica, che vale anche per i colori del gioco |
+| Strip LED, Philips Hue | **Altre luci** | un colore per tutta la strip o per tutte le stanze scelte |
+
+Valgono finché StickPulse è aperto: uscendo, ogni dispositivo torna com'è scritto nella sua sezione.
+
+## Tastiera, mouse e PC con OpenRGB
+
+[OpenRGB](https://openrgb.org) è un programma gratuito che comanda le luci di molte marche: tastiere, mouse, schede madri, schede
+video, ventole, monitor. Se un modello non compare lì, StickPulse non può colorarlo.
+
+1. Chiudi i programmi dei produttori che comandano le stesse luci, per esempio iCUE, Synapse o G HUB.
+2. In **Altre luci**, scheda **Tastiera, mouse e PC**, accendi **Usa tastiera, mouse e PC** e premi **Scarica e usa**. Sono 22 MB,
+   si scaricano una volta sola.
+3. Dopo qualche secondo compare quello che è stato trovato. Tastiere, tastierini e mouse si usano da subito; il resto solo se lo scegli.
+4. Per ventole e strip attaccate a una scheda madre o a una centralina indica quanti LED ci sono: il connettore non lo sa.
+
+StickPulse avvia OpenRGB senza finestre né icone e lo chiude quando esce. Se ne hai già uno aperto con **SDK Server** acceso usa
+quello, e non lo chiude.
+
+Quando non succede niente le luci mostrano i colori scelti da te o quello di **Colori**, alla voce **Tutto il resto del tempo**; altrimenti tornano com'erano.
+Alcune centraline, come il Corsair Commander Pro, non dicono che cosa mostravano prima: quelle si spengono.
+
+Le tastiere senza fili possono aver bisogno del cavo. La RAM e alcune schede madri richiedono il driver
+[PawnIO](https://pawnio.eu) e un OpenRGB aperto da te come amministratore.
 
 ## Philips Hue
 
@@ -110,7 +147,7 @@ mostrano il colore standard, se ne hai scelto uno in **Colori**, altrimenti torn
 3. Scegli le stanze o le zone da usare.
 
 Le Hue mostrano un colore fisso, senza lampeggi, e cambiano al massimo una volta al secondo: il bridge non regge di più. Quando
-non succede niente tornano com'erano.
+non succede niente tornano com'erano, o prendono il colore scelto da te.
 
 ## Se qualcosa non va
 
@@ -120,10 +157,11 @@ non succede niente tornano com'erano.
 | Non trova la cartella del gioco | Indicala in **Impostazioni**. |
 | Il joystick è collegato ma non cambia colore | In **Dispositivi** controlla che sia acceso e che le sue luci siano scelte. Con un VIRPIL rifai la ricerca dei LED. |
 | Una situazione non cambia colore | In **Colori** controlla che ci sia e che non ce ne sia un'altra più in alto. |
+| Una luce resta ferma mentre le altre reagiscono | In **Colori**, scheda **Luci**, controlla i suoi interruttori e se ha eccezioni. |
 | I colori cambiano da soli o il pannello non risponde | Chiudi gli altri programmi che lo comandano, per esempio SimAppPro o quelli dei pannelli Logitech. |
 | Un VKB resta con l'ultimo colore | Scollegalo e ricollegalo: è l'unico modo per rimettere i colori del profilo. |
 | Il MiBoxer non si collega | Chiudi Smart Life sul telefono. Se lo hai riassociato all'app, leggi di nuovo la chiave. |
-| Tastiera o mouse non si colorano | Controlla che OpenRGB sia aperto con **SDK Server** acceso e che da lì i colori cambino. |
+| Tastiera, mouse o PC non si colorano | In **Altre luci** controlla che siano scelti e che i connettori non abbiano 0 LED. Una tastiera senza fili prova a collegarla con il cavo. |
 | Il bridge Hue non si trova | Deve essere nella stessa rete del PC. |
 | La strip mostra un colore per un altro | Con l'ESP32 cambia l'ordine dei colori in **Altre luci**, scheda **Strip LED**. Con il MiBoxer scambia i fili sui morsetti, a corrente staccata. |
 
@@ -137,11 +175,12 @@ Se non basta [apri una segnalazione](https://github.com/MrRevotv/stickpulse/issu
 | La vibrazione degli Ursa Minor | I VKB |
 | Il controller MiBoxer WL5 | I pannelli Logitech |
 | Una scheda ESP32 | Tastiere e mouse con OpenRGB |
-| | Le luci Philips Hue |
+| Con OpenRGB: scheda madre MSI X670E, scheda video Sapphire RX 7900 XTX, Corsair Commander Pro | Le luci Philips Hue |
 
 Quello che non è stato provato segue la documentazione elencata in [Crediti](#crediti-e-licenze): dovrebbe funzionare, ma se ne hai
 uno il tuo riscontro è utile.
 
+- OpenRGB dice di aver mostrato un colore anche quando la periferica è rimasta spenta: vale quello che vedi.
 - Uscendo, la luce degli Ursa Minor resta all'intensità scelta in **Dispositivi**.
 - Il Logitech Radio Panel non ha luci da comandare.
 - La telemetria può cambiare con una patch del gioco.
@@ -150,12 +189,13 @@ uno il tuo riscontro è utile.
 
 - Legge la telemetria ufficiale del gioco, solo da questo PC. Non manda mai comandi al gioco e non ne modifica i file.
 - Legge la passphrase della telemetria dal profilo del gioco e la usa solo per collegarsi al gioco stesso.
-- I dati di gioco non escono dal PC. Su Internet contatta solo GitHub, per gli aggiornamenti.
+- I dati di gioco non escono dal PC. Su Internet contatta solo GitHub, per gli aggiornamenti, e Codeberg, se chiedi di scaricare OpenRGB.
 - All'ESP32, al MiBoxer o al bridge Hue, nella rete di casa, arrivano solo i colori. OpenRGB li riceve su questo PC.
 - La chiave del bridge Hue sta in `%APPDATA%\StickPulse\hue.json` e si usa solo nella rete di casa.
 - La chiave del MiBoxer sta in
   `%APPDATA%\StickPulse\miboxer.json`: per leggerla lo script contatta Tuya una volta, StickPulse mai.
 - La password del Wi-Fi per l'ESP32 passa dal cavo USB e resta nella scheda: StickPulse non la salva.
+- OpenRGB sta in `%APPDATA%\StickPulse\openrgb`.
 - Le impostazioni stanno in `%APPDATA%\StickPulse\config.json`. Per cancellare tutto spegni **Avvia con Windows**, poi elimina
   quella cartella e l'exe.
 
@@ -170,6 +210,7 @@ Serve Rust con gli strumenti C++ di Visual Studio.
 | `cargo run -- --anteprima colori` | apre una pagina con dispositivi e dati finti, senza toccare USB, rete o registro (solo in debug) |
 | `cargo test` | le prove |
 | `cargo test -- --ignored --nocapture scheda_vera` | misura il ritardo di un ESP32 collegato |
+| `cargo test -- --ignored --nocapture openrgb_vero` | scarica OpenRGB nella cartella `STICKPULSE_PROVA` e colora per qualche secondo tutto quello che trova |
 
 L'anteprima salva le impostazioni come il programma vero: prima di aprirla punta `APPDATA` a una cartella di prova.
 
@@ -177,10 +218,12 @@ L'anteprima salva le impostazioni come il programma vero: prima di aprirla punta
 |---|---|
 | `src/config.rs` | impostazioni e regole di partenza |
 | `src/regole.rs` | dai dati del gioco alla regola da mostrare |
+| `src/reazioni.rs` | come reagisce ogni luce: se segue il gioco, se lampeggia, le eccezioni |
 | `src/led.rs` | trova i dispositivi USB e manda i colori, con i pacchetti VIRPIL |
 | `src/vkb.rs`, `src/ursa.rs`, `src/logitech.rs` | pacchetti per VKB, Ursa Minor e pannelli Logitech |
 | `src/striscia.rs`, `src/miboxer.rs` | comandi alla strip LED, con ESP32 e con MiBoxer |
-| `src/openrgb.rs`, `src/hue.rs` | tastiere e mouse attraverso OpenRGB, luci Philips Hue |
+| `src/openrgb.rs`, `src/hue.rs` | periferiche attraverso OpenRGB, luci Philips Hue |
+| `src/openrgb/programma.rs` | scarica OpenRGB, lo accende di nascosto e lo chiude |
 | `src/telemetria.rs` | collegamento al gioco, lettura della passphrase |
 | `src/arresto.rs`, `src/avvio.rs` | spegnimento e avvio insieme a Windows |
 | `src/area.rs` | l'icona vicino all'orologio e che cosa fa la X |
@@ -206,6 +249,7 @@ GitHub Actions prova, compila e pubblica; i programmi già installati si aggiorn
 - Comandi dei VKB: documentati da [pyvkb](https://github.com/ventorvar/pyvkb),
   [JoystickGobloon](https://github.com/h0useRus/JoystickGobloon) e
   [MobiFlight](https://github.com/MobiFlight/MobiFlight-Connector).
+- [OpenRGB](https://openrgb.org) (GPL 2) è un programma separato: si scarica dal suo sito ufficiale e non fa parte di StickPulse.
 - Comandi per tastiere e mouse: [SDK di OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB/-/blob/master/Documentation/OpenRGBSDK.md).
 - Comandi delle Hue: [API di Philips Hue](https://developers.meethue.com).
 - Protocollo dei MiBoxer (Tuya): documentato da [TinyTuya](https://github.com/jasonacox/tinytuya).

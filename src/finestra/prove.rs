@@ -1,16 +1,18 @@
 use super::{
     aggiungi::{Categoria, corrisponde},
     colori::{RIGA, TRA_RIGHE},
+    luci::{Lampeggiano, RIGA_LUCE, eccezioni, interruttori, luci},
     stato::*,
     tasti::luci_carrello,
     *,
 };
 use crate::{
     Stato, Tipo,
-    config::{Controller, SPENTO, Scheda, Tasto, Vibrazione, regole_di_partenza},
+    config::{Colore, Controller, SPENTO, Scheda, Tasto, Vibrazione, regole_di_partenza},
     hue,
     logitech::Logitech,
     openrgb,
+    reazioni::{Eccezione, Luce, Reazione},
 };
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2};
 
@@ -75,6 +77,35 @@ fn trascinare_una_riga_cambia_la_priorita() {
     }
 }
 
+/// Tenendo premuto si colorano tutti i LED su cui si passa, e solo quelli.
+#[test]
+fn si_dipingono_i_led_trascinando() {
+    let (ctx, mut f) = finestra();
+    let p = openrgb::Periferica { nome: "Tastiera".into(), tipo: 5, zone: vec![openrgb::Zona::finta("Tasti", 9, 9)], led: vec![] };
+    f.config.openrgb.usa_personale("Tastiera", true);
+    f.pennello = [1, 2, 3];
+    let fondo = std::cell::Cell::new(0.0);
+    let passo = |f: &mut Finestra, eventi| {
+        giro(&ctx, eventi, |ui| {
+            f.dipingi(ui, &p);
+            fondo.set(ui.cursor().top() - ui.spacing().item_spacing.y);
+        });
+    };
+    passo(&mut f, vec![]);
+    passo(&mut f, vec![]);
+    // I nove LED stanno in una riga sola, in fondo, larghi 28.
+    let led = |n: usize| pos2(28.0 * n as f32 + 20.0, fondo.get() - 14.0);
+    let tasto = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    let eventi =
+        [vec![Event::PointerMoved(led(2))], vec![tasto(led(2), true)], vec![Event::PointerMoved(led(3))], vec![Event::PointerMoved(led(4))], vec![tasto(led(4), false)], vec![Event::PointerMoved(led(7))], vec![]];
+    for e in eventi {
+        passo(&mut f, e);
+    }
+    let disegno = f.config.openrgb.personale("Tastiera").unwrap();
+    let colorati: Vec<usize> = (0..9).filter(|i| disegno.led(0, *i) == [1, 2, 3]).collect();
+    assert_eq!(colorati, [2, 3, 4]);
+}
+
 #[test]
 fn le_luci_del_carrello_sono_tre() {
     let t = luci_carrello(7);
@@ -121,28 +152,43 @@ fn tutte_le_pagine_si_disegnano() {
         }
     }
     // Le altre luci: spente, senza collegamento, mentre si abbina il bridge e collegate.
-    let periferiche = vec![openrgb::Periferica { nome: "Tastiera".into(), tipo: 5 }];
+    let periferiche = vec![openrgb::Periferica { nome: "Tastiera".into(), tipo: 5, zone: vec![openrgb::Zona::finta("Strip", 60, 9)], led: vec![] }];
     let aree = vec![hue::Area { id: "1".into(), nome: "Studio".into() }];
     let abbina = Some(Instant::now() + Duration::from_secs(30));
     for (attive, o, h) in [
         (false, Default::default(), Default::default()),
         (true, Default::default(), Default::default()),
-        (true, openrgb::Collegamento { errore: Some("rotto".into()), ..Default::default() }, hue::Collegamento { abbina, ..Default::default() }),
+        (true, Default::default(), hue::Collegamento { abbina, ..Default::default() }),
         (
             true,
-            openrgb::Collegamento { aperto: true, periferiche, ..Default::default() },
+            openrgb::Collegamento { aperto: true, periferiche },
             hue::Collegamento { dove: Some("192.168.1.2".into()), associato: true, aree, ..Default::default() },
         ),
     ] {
         (f.config.openrgb.attivo, f.config.hue.attivo) = (attive, attive);
+        f.config.openrgb.usa_personale("Tastiera", true);
+        f.config.hue.riposo = attive.then_some(Colore(0, 3, 0));
         let collegate = o.aperto;
         {
             let mut s = f.condiviso.lock().unwrap();
             (s.openrgb, s.hue, s.pausa) = (o, h, false);
+            s.programma_openrgb = openrgb::programma::Fase::Manca;
         }
         let v = vista(&f);
         let nuovi = problemi(&f.config, &v).iter().filter(|p| matches!(p.bottone, Some((_, Azione::Luci(l))) if l != AltraLuce::Strip)).count();
         assert_eq!(nuovi, if attive && !collegate { 2 } else { 0 });
+        use openrgb::programma::Fase::*;
+        // Finché ci sta pensando StickPulse non è un problema.
+        for (fase, problema) in
+            [(Cerco, 0), (Avvio, 0), (Scarico, 0), (Manca, 1), (SenzaServer, 1), (SenzaVisualC, 1), (Errore("rotto".into()), 1)]
+        {
+            f.condiviso.lock().unwrap().programma_openrgb = fase;
+            let v = vista(&f);
+            let suoi = problemi(&f.config, &v).iter().filter(|p| matches!(p.bottone, Some((_, Azione::Luci(AltraLuce::OpenRgb))))).count();
+            assert_eq!(suoi, if attive && !collegate { problema } else { 0 });
+            (f.pagina, f.altra_luce) = (Pagina::Striscia, AltraLuce::OpenRgb);
+            giro(&ctx, vec![], |ui| f.disegna(ui, &v));
+        }
         for luce in [AltraLuce::Strip, AltraLuce::OpenRgb, AltraLuce::Hue] {
             (f.pagina, f.altra_luce) = (Pagina::Striscia, luce);
             giro(&ctx, vec![], |ui| f.disegna(ui, &v));
@@ -276,4 +322,188 @@ fn dopo_un_aggiornamento_lo_dice() {
     let mut vecchio = Config { ultima_versione: "1.1.0".into(), ..Default::default() };
     assert!(benvenuto(&mut vecchio).is_some_and(|t| t.contains("Luci VIRPIL")));
     assert_eq!(benvenuto(&mut vecchio), None);
+}
+
+/// Un clic in un punto di quello che si disegna.
+fn clic(ctx: &egui::Context, dove: Pos2, mut disegna: impl FnMut(&mut Ui)) {
+    let tasto = |pressed| Event::PointerButton { pos: dove, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    for eventi in [vec![], vec![Event::PointerMoved(dove)], vec![tasto(true)], vec![tasto(false)], vec![]] {
+        giro(ctx, eventi, &mut disegna);
+    }
+}
+
+fn pc(nome: &str) -> Luce {
+    Luce::Pc(nome.into())
+}
+
+/// Due joystick uguali, uno spento, un pannello, la strip, due periferiche di cui una non usata, le Hue.
+fn con_tante_luci() -> (egui::Context, Finestra) {
+    let (ctx, mut f) = finestra();
+    collega(&f, &[(1, Tipo::Virpil), (1, Tipo::Virpil), (2, Tipo::Ursa), (3, Tipo::Vkb), (4, Tipo::PannelloVirpil)].map(|(p, t)| dispositivo(p, t)));
+    f.config.pannelli.push(4);
+    (f.config.striscia.attiva, f.config.openrgb.attivo, f.config.hue.attivo) = (true, true, true);
+    let periferica = |nome: &str, tipo| openrgb::Periferica { nome: nome.into(), tipo, ..Default::default() };
+    let periferiche = vec![periferica("Tastiera", 5), periferica("Scheda", 0)];
+    f.condiviso.lock().unwrap().openrgb = openrgb::Collegamento { aperto: true, periferiche };
+    (ctx, f)
+}
+
+#[test]
+fn le_luci_sono_quelle_in_uso() {
+    let (_, mut f) = con_tante_luci();
+    let quali = |f: &Finestra| luci(&f.config, &vista(f)).into_iter().map(|l| l.0).collect::<Vec<_>>();
+    assert_eq!(quali(&f), [Luce::Joystick(1), Luce::Joystick(2), Luce::Strip, pc("Tastiera"), Luce::Hue]);
+    f.config.scegli_uso(2, false, false);
+    f.config.scegli_uso(3, true, true);
+    f.config.openrgb.scelte = vec![("Tastiera".into(), false), ("Scheda".into(), true)];
+    (f.config.striscia.attiva, f.config.hue.attivo) = (false, false);
+    assert_eq!(quali(&f), [Luce::Joystick(1), Luce::Joystick(3), pc("Scheda")]);
+    f.config.openrgb.attivo = false;
+    assert_eq!(quali(&f).len(), 2);
+    assert!(quali(&finestra().1).is_empty());
+}
+
+#[test]
+fn le_situazioni_e_le_luci_si_disegnano() {
+    let (ctx, vuota) = finestra();
+    let (_, tante) = con_tante_luci();
+    for (mut f, quante) in [(vuota, 0), (tante, 5)] {
+        (f.pagina, f.diversi) = (Pagina::Colori, true);
+        assert_eq!(luci(&f.config, &vista(&f)).len(), quante);
+        for (segue, lampeggia) in [(true, true), (true, false), (false, true)] {
+            let quando = f.scelta.unwrap();
+            for (e, luce) in [Eccezione::Ignora, Eccezione::Colore(Colore(0, 3, 0))].into_iter().zip([Luce::Strip, Luce::Joystick(1)]) {
+                f.config.imposta_reazione(Reazione { luce, segue, lampeggia, eccezioni: vec![(quando, e)] });
+            }
+            for pausa in [false, true] {
+                f.condiviso.lock().unwrap().pausa = pausa;
+                let v = vista(&f);
+                for per_luci in [false, true] {
+                    f.per_luci = per_luci;
+                    giro(&ctx, vec![], |ui| f.disegna(ui, &v));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn una_scelta_rapida_cambia_solo_il_lampeggio() {
+    let (ctx, mut f) = con_tante_luci();
+    let tutte = luci(&f.config, &vista(&f));
+    let quando = f.scelta.unwrap();
+    f.config.imposta_reazione(Reazione { luce: Luce::Strip, segue: false, lampeggia: true, eccezioni: vec![(quando, Eccezione::Ignora)] });
+    let posto = std::cell::Cell::new(Rect::NOTHING);
+    let premi = |f: &mut Finestra, quale: usize| {
+        let mut disegna = |ui: &mut Ui| {
+            posto.set(ui.available_rect_before_wrap());
+            f.scelta_rapida(ui, &tutte);
+        };
+        giro(&ctx, vec![], &mut disegna);
+        let r = posto.get();
+        clic(&ctx, pos2(r.left() + r.width() * (quale as f32 + 0.5) / 3.0, r.top() + 17.0), disegna);
+    };
+    for (i, q) in [(1, Lampeggiano::Joystick), (2, Lampeggiano::Nessuna), (0, Lampeggiano::Tutte), (1, Lampeggiano::Joystick)] {
+        premi(&mut f, i);
+        assert_eq!(Lampeggiano::adesso(&f.config, &tutte), Some(q));
+        let strip = f.config.reazione(&Luce::Strip);
+        assert!(!strip.segue && strip.eccezioni.len() == 1);
+        // Le Hue non lampeggiano mai: non c'è niente da salvare.
+        assert!(f.config.reazioni.iter().all(|r| r.luce != Luce::Hue));
+    }
+    let lampeggia = |l: &Luce| f.config.reazione(l).lampeggia;
+    assert_eq!([Luce::Joystick(1), Luce::Joystick(2), Luce::Strip, pc("Tastiera")].map(|l| lampeggia(&l)), [true, true, false, false]);
+    // Regolate una per una non corrispondono a niente.
+    f.config.imposta_reazione(Reazione { lampeggia: false, ..Reazione::di_partenza(Luce::Joystick(1)) });
+    assert_eq!(Lampeggiano::adesso(&f.config, &tutte), None);
+    assert!(Lampeggiano::voci(&tutte[..1]).is_empty() && Lampeggiano::voci(&tutte[..2]).len() == 2);
+}
+
+#[test]
+fn gli_interruttori_di_una_riga() {
+    let (ctx, mut f) = con_tante_luci();
+    let v = vista(&f);
+    let area = std::cell::Cell::new(Rect::NOTHING);
+    let premi = |f: &mut Finestra, luce: &Luce, dove: &dyn Fn(Rect) -> Pos2| {
+        let mut disegna = |ui: &mut Ui| {
+            area.set(Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), RIGA_LUCE)));
+            f.riga_luce(ui, &v, luce, "prova");
+        };
+        giro(&ctx, vec![], &mut disegna);
+        clic(&ctx, dove(area.get()), disegna);
+    };
+    let (segue, lampeggia) = (|a| interruttori(a)[0].center(), |a| interruttori(a)[1].center());
+    let strip = |f: &Finestra| f.config.reazione(&Luce::Strip);
+    premi(&mut f, &Luce::Strip, &lampeggia);
+    assert!(strip(&f).segue && !strip(&f).lampeggia);
+    premi(&mut f, &Luce::Strip, &segue);
+    assert!(!strip(&f).segue);
+    // Chi non segue il gioco non ha niente da far lampeggiare.
+    premi(&mut f, &Luce::Strip, &lampeggia);
+    assert!(!strip(&f).lampeggia);
+    premi(&mut f, &Luce::Strip, &segue);
+    premi(&mut f, &Luce::Strip, &lampeggia);
+    premi(&mut f, &Luce::Hue, &lampeggia);
+    assert!(f.config.reazioni.is_empty());
+    // Il nome porta alla pagina della luce.
+    premi(&mut f, &Luce::Joystick(2), &|a| a.left_center() + vec2(80.0, 0.0));
+    assert_eq!((f.pagina, f.aperto), (Pagina::Dispositivi, Some(2)));
+    premi(&mut f, &pc("Tastiera"), &|a| a.left_center() + vec2(80.0, 0.0));
+    assert_eq!((f.pagina, f.altra_luce), (Pagina::Striscia, AltraLuce::OpenRgb));
+}
+
+#[test]
+fn i_disegni_mostrano_quello_che_fa_ogni_luce() {
+    let (_, mut f) = con_tante_luci();
+    let quando = Condizione::Missile;
+    let (rosso, verde) = (Colore(3, 0, 0), Colore(0, 3, 0));
+    let evento = |f: &Finestra, l: &Luce| vista(f).evento_per(&f.config, l);
+    let (stick, strip) = (Luce::Joystick(1), Luce::Strip);
+    assert_eq!(evento(&f, &strip), None);
+    f.condiviso.lock().unwrap().attiva = Some(quando);
+    f.config.imposta_reazione(Reazione { luce: strip.clone(), segue: true, lampeggia: false, eccezioni: vec![(quando, Eccezione::Colore(verde))] });
+    assert_eq!((evento(&f, &stick), evento(&f, &strip)), (Some(rosso), Some(verde)));
+    f.condiviso.lock().unwrap().prima_meta = false;
+    assert_eq!((evento(&f, &stick), evento(&f, &strip)), (Some(SPENTO), Some(verde)));
+    assert_eq!(eccezioni(&f.config, &strip), [quando]);
+    // Chi non segue il gioco si accende solo se si prova la luce in sé.
+    f.config.imposta_reazione(Reazione { segue: false, ..Reazione::di_partenza(strip.clone()) });
+    let prova = f.config.regole.iter().find(|r| r.quando == quando).unwrap().clone();
+    for (grezza, atteso) in [(false, None), (true, Some(SPENTO)), (false, None)] {
+        if grezza { f.prova_luci(&prova) } else { f.prova(&prova) }
+        assert_eq!(evento(&f, &strip), atteso);
+    }
+    let v = vista(&f);
+    assert_eq!(mostra(&f.config, &v, &dispositivo(1, Tipo::Virpil)), quando.nome());
+    f.config.imposta_reazione(Reazione { segue: false, ..Reazione::di_partenza(stick.clone()) });
+    assert_eq!(mostra(&f.config, &v, &dispositivo(1, Tipo::Virpil)), "Colori del profilo VIRPIL");
+    f.condiviso.lock().unwrap().pausa = true;
+    assert_eq!(evento(&f, &pc("Tastiera")), None);
+}
+
+/// Le tre scelte di una luce dentro una situazione.
+#[test]
+fn un_eccezione_si_mette_e_si_toglie() {
+    let (ctx, mut f) = finestra();
+    collega(&f, &[dispositivo(1, Tipo::Virpil)]);
+    f.config.striscia.attiva = true;
+    f.diversi = true;
+    let (v, r) = (vista(&f), f.config.regole[1].clone());
+    let (fine, alto) = (std::cell::Cell::new(Rect::NOTHING), std::cell::Cell::new(0.0));
+    for (quale, atteso) in [(2, Some(Eccezione::Ignora)), (1, Some(Eccezione::Colore(r.colore))), (0, None)] {
+        let mut disegna = |ui: &mut Ui| {
+            f.per_luce(ui, &v, r.quando, r.colore);
+            fine.set(ui.min_rect());
+        };
+        giro(&ctx, vec![], &mut disegna);
+        // La riga della strip è l'ultima, finché non si apre la sua tavolozza: il punto si prende la prima volta.
+        if alto.get() == 0.0 {
+            alto.set(fine.get().bottom() - 17.0);
+        }
+        let area = fine.get();
+        let dove = pos2(area.left() + area.width() * (quale as f32 + 0.5) / 3.0, alto.get());
+        clic(&ctx, dove, disegna);
+        assert_eq!(f.config.reazione(&Luce::Strip).eccezione(r.quando), atteso);
+        assert_eq!(f.config.reazione(&Luce::Joystick(1)).eccezione(r.quando), None);
+    }
 }

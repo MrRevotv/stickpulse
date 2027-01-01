@@ -2,8 +2,9 @@
 //! Formato dei pacchetti VIRPIL: github.com/charliefoxtwo/Virpil-Communicator
 use crate::{
     Condiviso, Joystick, Stato, Tipo,
-    config::{Colore, Config, Led, Regola, SPENTO, Scheda, Vibrazione},
+    config::{Colore, Condizione, Config, Effetto, Led, Regola, SPENTO, Scheda, Vibrazione},
     logitech::{self, Logitech, SAITEK},
+    reazioni::Luce,
     regole,
     ursa::{self, COLPO, Ursa, WINWING},
     vkb::{self, VKB, Vkb},
@@ -155,11 +156,12 @@ pub fn colore_adesso(r: &Regola, da: Duration) -> Colore {
     if r.effetto.prima_meta(da) { r.colore } else { r.alterna }
 }
 
-/// La regola in corso: da quando, e fino a quando dura il colpo di vibrazione che ha dato.
+/// La regola in corso e da quando. È una per tutti: ogni luce ci reagisce a modo suo, ma negli stessi tempi.
 struct Corso {
     regola: Option<Regola>,
     da: Instant,
-    colpo: Option<(Instant, u8)>,
+    /// L'ultimo colpo di vibrazione: quando finisce, quanto è forte e quale situazione l'ha dato.
+    colpo: Option<(Instant, u8, Condizione)>,
 }
 
 impl Corso {
@@ -178,28 +180,40 @@ impl Corso {
             && r.vibrazione == Vibrazione::Colpo
         {
             // Il colpo finisce anche se la regola dura meno.
-            self.colpo = Some((ora + COLPO, r.forza));
+            self.colpo = Some((ora + COLPO, r.forza, r.quando));
         }
         (self.regola, self.da) = (regola, ora);
     }
 
-    fn ursa(&self, ferma: u8, ora: Instant) -> Ursa {
+    /// Con `grezza` le scelte dell'utente per questo joystick non contano, come in `Config::reagisci`.
+    fn ursa(&self, c: &Config, pid: u16, grezza: bool, ora: Instant) -> Ursa {
         let da = ora - self.da;
-        let impulsi = self.regola.as_ref().filter(|r| r.vibrazione == Vibrazione::Impulsi);
+        let chi = Luce::Joystick(pid);
+        let mia = c.reazione_adesso(&chi, grezza);
+        let regola = self.regola.as_ref().filter(|r| mia.reagisce_a(r.quando));
+        let impulsi = regola.filter(|r| r.vibrazione == Vibrazione::Impulsi);
         let vibra = match (impulsi, self.colpo) {
-            (_, Some((fine, forza))) if ora < fine => forza,
+            // Il colpo può essere di una situazione già finita.
+            (_, Some((fine, forza, quando))) if ora < fine && mia.reagisce_a(quando) => forza,
             (Some(r), _) if (da.as_millis() / COLPO.as_millis()).is_multiple_of(2) => r.forza,
             _ => 0,
         };
-        let luce = self.regola.as_ref().map_or(ursa::percento(ferma), |r| ursa::luce(r, da));
+        let luce = regola.and_then(|r| {
+            let colore = c.reagisci(&chi, r, true, grezza)?;
+            let effetto = if mia.lampeggia { r.effetto } else { Effetto::Fisso };
+            Some(ursa::luce(&Regola { colore, effetto, ..r.clone() }, da))
+        });
+        let luce = luce.unwrap_or(ursa::percento(c.luce_ursa));
         Ursa { luce, vibra: ursa::percento(vibra) }
     }
 }
 
-/// Decide che cosa mostrare e aggiorna quello che si vede nella finestra.
-fn decidi(s: &mut Stato, corso: &mut Corso, ora: Instant) -> (Luci, Ursa) {
+/// Decide che cosa succede e aggiorna quello che si vede nella finestra.
+/// Restituisce il LED dei VIRPIL da far lampeggiare, se l'utente ne sta cercando uno.
+fn decidi(s: &mut Stato, corso: &mut Corso, ora: Instant) -> Option<Luci> {
     s.trova = s.trova.filter(|(_, fine)| *fine > ora);
     s.prova = s.prova.take().filter(|(_, fine)| *fine > ora);
+    s.prova_grezza &= s.prova.is_some();
 
     s.attiva = match &s.frame {
         Some(f) if regole::in_gioco(f) => {
@@ -213,18 +227,19 @@ fn decidi(s: &mut Stato, corso: &mut Corso, ora: Instant) -> (Luci, Ursa) {
     };
     corso.segui(regola, ora);
     s.evento = corso.regola.as_ref().map(|r| colore_adesso(r, ora - corso.da));
+    s.prima_meta = corso.regola.as_ref().is_none_or(|r| r.effetto.prima_meta(ora - corso.da));
     s.colore = s.evento.or(s.config.standard);
     // La ricerca riguarda solo i VIRPIL: strip e VKB continuano a seguire il gioco.
-    if let Some((led, fine)) = s.trova {
+    s.trova.map(|(led, fine)| {
         let bianco = (fine - ora).as_millis() / 250 % 2 == 1;
-        let ferma = Ursa { luce: ursa::percento(s.config.luce_ursa), vibra: 0 };
-        return (Luci::from([(led, if bianco { BIANCO } else { VIOLA })]), ferma);
-    }
-    let luci = match s.colore {
-        Some(c) => s.config.led.iter().map(|l| (*l, c)).collect(),
-        None => Luci::new(),
-    };
-    (luci, corso.ursa(s.config.luce_ursa, ora))
+        Luci::from([(led, if bianco { BIANCO } else { VIOLA })])
+    })
+}
+
+/// I LED di un VIRPIL: il gioco, se lo segue, altrimenti i colori dell'utente. Quelli senza colore restano del profilo.
+fn luci_virpil(s: &Stato, pid: u16) -> Luci {
+    let evento = s.evento_per(&Luce::Joystick(pid));
+    s.config.led.iter().filter_map(|l| Some((*l, evento.or(s.config.a_riposo(pid, *l))?))).collect()
 }
 
 /// I colori dei tasti dei pannelli (per PID). Ognuno segue le sue situazioni, senza guardare quelle dei joystick.
@@ -255,8 +270,8 @@ fn tasti(s: &mut Stato, da: Duration, ora: Instant) -> HashMap<u16, Luci> {
     pannelli
 }
 
-/// I LED di un VKB: tutti dello stesso colore, tranne quello da trovare, che ha il posto anche se non è tra quelli scelti.
-fn luci_vkb(c: &Config, pid: u16, colore: Colore, trova: Option<(Led, Colore)>) -> Luci {
+/// I LED di un VKB: il gioco, o i colori a riposo, tranne quello da trovare, che ha il posto anche se non è tra quelli scelti.
+fn luci_vkb(c: &Config, pid: u16, evento: Option<Colore>, trova: Option<(Led, Colore)>) -> Luci {
     let mut led = c.luci_vkb(pid);
     if let Some(((_, n), _)) = trova
         && !led.contains(&n)
@@ -264,7 +279,10 @@ fn luci_vkb(c: &Config, pid: u16, colore: Colore, trova: Option<(Led, Colore)>) 
         led.truncate(vkb::MASSIMO - 1);
         led.push(n);
     }
-    let mut luci: Luci = led.into_iter().map(|n| ((Scheda::OnBoard, n), colore)).collect();
+    let mut luci: Luci = led.into_iter().map(|n| {
+        let led = (Scheda::OnBoard, n);
+        (led, evento.or(c.a_riposo(pid, led)).unwrap_or(c.riposo_vkb))
+    }).collect();
     luci.extend(trova.map(|((_, n), c)| ((Scheda::OnBoard, n), c)));
     luci
 }
@@ -305,7 +323,7 @@ fn lavora(condiviso: &Condiviso) {
             prossima_ricerca = ora;
         }
         prima = ora;
-        let ((luci, ursa), pannelli, ferma, riposo, pausa, esci) = {
+        let (ricerca, pannelli, ferma, riposo, pausa, esci) = {
             let mut s = condiviso.lock().unwrap();
             let ferma = Ursa { luce: ursa::percento(s.config.luce_ursa), vibra: 0 };
             (decidi(&mut s, &mut corso, ora), tasti(&mut s, ora - inizio, ora), ferma, s.config.riposo_vkb, s.pausa, s.esci)
@@ -314,7 +332,7 @@ fn lavora(condiviso: &Condiviso) {
         // In pausa (o uscendo) si rimettono i colori del profilo e si lascia libero il joystick.
         if pausa || esci {
             for a in aperti.values_mut() {
-                let _ = a.mostra(false, &luci, ferma, riposo);
+                let _ = a.mostra(false, &Luci::new(), ferma, riposo);
             }
             aperti.clear();
             condiviso.lock().unwrap().joystick.clear();
@@ -337,11 +355,14 @@ fn lavora(condiviso: &Condiviso) {
 
         let mut errore = None;
         aperti.retain(|_, a| {
-            let (usa, luci_vkb) = {
+            let (usa, luci_vkb, luci, ursa) = {
                 let s = condiviso.lock().unwrap();
                 let trova = s.trova_tasto.and_then(|(pid, led, _)| Some((led, *pannelli.get(&pid).filter(|_| pid == a.pid)?.get(&led)?)));
-                let vkb = a.vkb.is_some().then(|| luci_vkb(&s.config, a.pid, s.colore.unwrap_or(riposo), trova));
-                (s.config.usa(a.pid, a.tipo.da_scegliere()), vkb)
+                let vkb = a.vkb.is_some().then(|| luci_vkb(&s.config, a.pid, s.evento_per(&Luce::Joystick(a.pid)), trova));
+                let luci = ricerca.clone().unwrap_or_else(|| luci_virpil(&s, a.pid));
+                // Mentre si cerca un LED non vibrano.
+                let ursa = if ricerca.is_some() { ferma } else { corso.ursa(&s.config, a.pid, s.grezza(), ora) };
+                (s.config.usa(a.pid, a.tipo.da_scegliere()), vkb, luci, ursa)
             };
             let esito = if let Some(luci) = luci_vkb {
                 a.mostra(usa, &luci, ferma, riposo)
@@ -437,6 +458,7 @@ fn cerca(api: &mut HidApi, aperti: &mut HashMap<CString, Aperto>, scartati: &mut
 #[cfg(test)]
 mod prove {
     use super::*;
+    use crate::reazioni::{Eccezione, Reazione};
 
     /// Gli esempi documentati da Virpil-Communicator.
     #[test]
@@ -531,14 +553,14 @@ mod prove {
         let (rosso, tasto) = (Colore(3, 0, 0), |n| (Scheda::OnBoard, n));
         let mut c = Config::default();
         let tutti = |led: &[u8]| led.iter().map(|n| (tasto(*n), rosso)).collect::<Luci>();
-        assert_eq!(luci_vkb(&c, 7, rosso, None), tutti(&[10, 11, 0]));
+        assert_eq!(luci_vkb(&c, 7, Some(rosso), None), tutti(&[10, 11, 0]));
         // Quello da trovare lampeggia da solo, anche se non è scelto, senza superare il massimo.
         for n in [11, 12] {
-            let l = luci_vkb(&c, 7, rosso, Some((tasto(n), BIANCO)));
+            let l = luci_vkb(&c, 7, Some(rosso), Some((tasto(n), BIANCO)));
             assert_eq!((l[&tasto(n)], l[&tasto(10)]), (BIANCO, rosso));
         }
         c.usa_led_vkb(7, 12, true);
-        assert_eq!(luci_vkb(&c, 7, rosso, Some((tasto(13), BIANCO))).len(), vkb::MASSIMO);
+        assert_eq!(luci_vkb(&c, 7, Some(rosso), Some((tasto(13), BIANCO))).len(), vkb::MASSIMO);
     }
 
     /// Mentre si cerca un LED dei VIRPIL il resto continua a seguire il gioco.
@@ -550,45 +572,47 @@ mod prove {
         let fine = t + Duration::from_secs(1);
         let regola = crate::config::regole_di_partenza().remove(0);
         (s.trova, s.prova) = (Some(((Scheda::Add, 2), fine)), Some((regola.clone(), fine)));
-        let (luci, _) = decidi(&mut s, &mut corso, t);
+        let luci = decidi(&mut s, &mut corso, t).unwrap();
         assert_eq!((luci.len(), luci.contains_key(&(Scheda::Add, 2)), s.colore), (1, true, Some(regola.colore)));
-        assert!(decidi(&mut s, &mut corso, fine).0.is_empty());
+        assert!(decidi(&mut s, &mut corso, fine).is_none());
         assert_eq!(s.colore, None);
     }
 
     #[test]
     fn la_vibrazione_parte_e_si_ferma() {
         let t = Instant::now();
+        let config = Config::default();
+        let ursa = |c: &Corso, ora| c.ursa(&config, 7, false, ora);
         let ms = |n| t + Duration::from_millis(n);
         let mut r = crate::config::regole_di_partenza().remove(1);
         (r.vibrazione, r.forza) = (Vibrazione::Colpo, 100);
 
         // Un colpo dura il suo tempo anche se la regola finisce prima, e non si ripete.
         let mut c = Corso::nuovo(t);
-        assert_eq!(c.ursa(40, t), Ursa { luce: 102, vibra: 0 });
+        assert_eq!(ursa(&c, t), Ursa { luce: 102, vibra: 0 });
         c.segui(Some(r.clone()), t);
-        assert_eq!(c.ursa(40, ms(10)).vibra, 255);
+        assert_eq!(ursa(&c, ms(10)).vibra, 255);
         c.segui(None, ms(100));
-        assert_eq!(c.ursa(40, ms(300)), Ursa { luce: 102, vibra: 255 });
-        assert_eq!(c.ursa(40, ms(450)).vibra, 0);
+        assert_eq!(ursa(&c, ms(300)), Ursa { luce: 102, vibra: 255 });
+        assert_eq!(ursa(&c, ms(450)).vibra, 0);
         c.segui(Some(r.clone()), ms(500));
-        assert_eq!(c.ursa(40, ms(5000)).vibra, 0);
+        assert_eq!(ursa(&c, ms(5000)).vibra, 0);
         // Cambiare la forza dall'editor non fa ripartire il colpo.
         c.segui(Some(Regola { forza: 30, ..r.clone() }), ms(5000));
-        assert_eq!(c.ursa(40, ms(5010)).vibra, 0);
+        assert_eq!(ursa(&c, ms(5010)).vibra, 0);
 
         // A impulsi finché dura, poi più niente.
         r.vibrazione = Vibrazione::Impulsi;
         let mut c = Corso::nuovo(t);
         c.segui(Some(r.clone()), t);
-        let vibra: Vec<u8> = [10, 410, 810, 1210].map(|n| c.ursa(40, ms(n)).vibra).to_vec();
+        let vibra: Vec<u8> = [10, 410, 810, 1210].map(|n| ursa(&c, ms(n)).vibra).to_vec();
         assert_eq!(vibra, [255, 0, 255, 0]);
         c.segui(None, ms(1700));
-        assert_eq!(c.ursa(40, ms(1701)).vibra, 0);
+        assert_eq!(ursa(&c, ms(1701)).vibra, 0);
 
         r.vibrazione = Vibrazione::No;
         c.segui(Some(r), ms(1800));
-        assert_eq!(c.ursa(40, ms(1810)).vibra, 0);
+        assert_eq!(ursa(&c, ms(1810)).vibra, 0);
     }
 
     #[test]
@@ -598,5 +622,100 @@ mod prove {
         assert_eq!(colore_adesso(&r, Duration::from_millis(100)), r.colore);
         assert_eq!(colore_adesso(&r, Duration::from_millis(600)), r.alterna);
         assert_eq!(colore_adesso(&r, Duration::from_millis(1100)), r.colore);
+    }
+
+    /// Due Ursa Minor con scelte diverse, negli stessi tempi.
+    #[test]
+    fn ogni_ursa_reagisce_a_modo_suo() {
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        let mut r = crate::config::regole_di_partenza().remove(1);
+        (r.colore, r.effetto, r.vibrazione, r.forza) = (Colore(3, 0, 0), Effetto::Lento, Vibrazione::Colpo, 100);
+        let mut config = Config::default();
+        let riposo = Ursa { luce: 102, vibra: 0 };
+        let mut corso = Corso::nuovo(t);
+        corso.segui(Some(r.clone()), t);
+        let mut mia = Reazione::di_partenza(Luce::Joystick(7));
+        let mostra = |config: &Config, corso: &Corso, pid, n| corso.ursa(config, pid, false, ms(n));
+
+        // Senza lampeggio la luce sta ferma e la vibrazione non cambia.
+        mia.lampeggia = false;
+        config.imposta_reazione(mia.clone());
+        assert_eq!([10, 600].map(|n| mostra(&config, &corso, 7, n)), [Ursa { luce: 255, vibra: 255 }, Ursa { luce: 255, vibra: 0 }]);
+        assert_eq!(mostra(&config, &corso, 8, 600).luce, 0);
+        mia.imposta(r.quando, Some(Eccezione::Colore(Colore(0, 1, 0))));
+        config.imposta_reazione(mia.clone());
+        assert_eq!([7, 8].map(|p| mostra(&config, &corso, p, 10).luce), [85, 255]);
+
+        // Chi ignora la situazione non prende nemmeno il colpo, neanche se intanto è finita.
+        mia.imposta(r.quando, Some(Eccezione::Ignora));
+        config.imposta_reazione(mia.clone());
+        assert_eq!(mostra(&config, &corso, 7, 10), riposo);
+        corso.segui(None, ms(100));
+        assert_eq!([7, 8].map(|p| mostra(&config, &corso, p, 200).vibra), [0, 255]);
+        corso.segui(Some(r.clone()), ms(1000));
+        config.reazioni.clear();
+        // Tornando a seguirla a metà non riparte niente.
+        assert_eq!([1300, 1450].map(|n| mostra(&config, &corso, 7, n).vibra), [255, 0]);
+
+        mia = Reazione { segue: false, ..Reazione::di_partenza(Luce::Joystick(7)) };
+        config.imposta_reazione(mia);
+        assert_eq!(mostra(&config, &corso, 7, 1010), riposo);
+        assert_eq!(corso.ursa(&config, 7, true, ms(1010)), Ursa { luce: 255, vibra: 255 });
+    }
+
+    /// Tutte le luci lampeggiano con lo stesso orologio della finestra, e la prova di una luce in sé finisce con la prova.
+    #[test]
+    fn le_luci_seguono_lo_stesso_orologio() {
+        let condiviso = Stato::nuovo(Config::default());
+        let (mut s, t) = (condiviso.lock().unwrap(), Instant::now());
+        let ms = |n| t + Duration::from_millis(n);
+        let mut corso = Corso::nuovo(t);
+        let (rosso, blu, luce) = (Colore(3, 0, 0), Colore(0, 0, 3), Luce::Joystick(7));
+        let r = crate::config::regole_di_partenza().remove(1);
+        s.prova = Some((Regola { colore: rosso, alterna: blu, effetto: Effetto::Lento, ..r }, ms(900)));
+        s.prova_grezza = true;
+        for (n, atteso) in [(0, rosso), (600, blu)] {
+            decidi(&mut s, &mut corso, ms(n));
+            assert_eq!((s.evento, s.evento_per(&luce), s.prova_grezza), (Some(atteso), Some(atteso), true));
+        }
+        s.config.imposta_reazione(Reazione { lampeggia: false, ..Reazione::di_partenza(luce.clone()) });
+        s.prova_grezza = false;
+        assert_eq!((s.evento_per(&luce), s.evento_per(&Luce::Strip)), (Some(rosso), Some(blu)));
+        s.prova_grezza = true;
+        decidi(&mut s, &mut corso, ms(900));
+        assert_eq!((s.evento_per(&luce), s.prova_grezza, s.prima_meta), (None, false, true));
+    }
+
+    /// Ogni LED ha il suo colore quando è tranquillo, e chi non segue il gioco li tiene sempre.
+    #[test]
+    fn i_colori_personali_stanno_a_parte_dal_gioco() {
+        let condiviso = Stato::nuovo(Config::default());
+        let mut s = condiviso.lock().unwrap();
+        let (uno, due) = ((Scheda::Add, 1), (Scheda::OnBoard, 1));
+        let (rosso, verde, blu) = (Colore(3, 0, 0), Colore(0, 3, 0), Colore(0, 0, 3));
+        assert!(luci_virpil(&s, 7).is_empty());
+        s.config.personale_mut(7).colora(uno, Some(verde));
+        assert_eq!(luci_virpil(&s, 7), Luci::from([(uno, verde)]));
+        s.config.standard = Some(blu);
+        assert_eq!(luci_virpil(&s, 7), Luci::from([(uno, verde), (due, blu)]));
+        // Gli altri joystick non c'entrano.
+        assert_eq!(luci_virpil(&s, 8), Luci::from([(uno, blu), (due, blu)]));
+        s.fingi(Some(rosso));
+        assert_eq!(luci_virpil(&s, 7), Luci::from([(uno, rosso), (due, rosso)]));
+        s.config.imposta_reazione(Reazione { segue: false, ..Reazione::di_partenza(Luce::Joystick(7)) });
+        assert_eq!(luci_virpil(&s, 7), Luci::from([(uno, verde), (due, blu)]));
+        assert_eq!(luci_virpil(&s, 8)[&uno], rosso);
+        // Provando la luce in sé si vede comunque.
+        s.prova_grezza = true;
+        assert_eq!(luci_virpil(&s, 7)[&uno], rosso);
+        s.fingi(None);
+
+        s.config.standard = None;
+        let base = (Scheda::OnBoard, s.config.luci_vkb(9)[0]);
+        s.config.personale_mut(9).colora(base, Some(verde));
+        let l = luci_vkb(&s.config, 9, None, None);
+        assert_eq!(l[&base], verde);
+        assert!(l.iter().filter(|(k, _)| **k != base).all(|(_, c)| *c == s.config.riposo_vkb));
     }
 }

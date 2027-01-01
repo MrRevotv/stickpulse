@@ -57,6 +57,12 @@ pub fn due_colonne(ui: &mut Ui, dentro: impl FnOnce(&mut Ui, &mut Ui)) {
     ui.allocate_rect(a.min_rect().union(b.min_rect()), Sense::hover());
 }
 
+/// Quello che dipende dalla voce sopra, un po' più a destra.
+pub fn rientro(ui: &mut Ui, dentro: impl FnOnce(&mut Ui)) {
+    let spazio = ui.available_rect_before_wrap();
+    ui.scope_builder(UiBuilder::new().max_rect(spazio.with_min_x(spazio.left() + 24.0)), dentro);
+}
+
 /// Un pallino di stato e il suo testo.
 pub fn stato(ui: &mut Ui, colore: Color32, testo: &str) {
     ui.horizontal_top(|ui| {
@@ -67,7 +73,7 @@ pub fn stato(ui: &mut Ui, colore: Color32, testo: &str) {
 }
 
 /// Una riga con il testo a sinistra e un interruttore a destra.
-pub fn opzione(ui: &mut Ui, acceso: &mut bool, nome: &str, spiega: &str) -> bool {
+pub fn opzione(ui: &mut Ui, acceso: &mut bool, nome: impl Into<egui::WidgetText>, spiega: &str) -> bool {
     let mut cambiato = false;
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(vec2(ui.available_width() - 60.0, 0.0), Layout::top_down(Align::LEFT), |ui| {
@@ -87,13 +93,21 @@ pub fn opzione(ui: &mut Ui, acceso: &mut bool, nome: &str, spiega: &str) -> bool
 pub fn altro(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, titolo: &str, dentro: impl FnOnce(&mut Ui)) {
     let id = ui.scope_id().with(id);
     let mut aperto = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-    let segno = if aperto { segni::CARET_DOWN } else { segni::CARET_RIGHT };
-    let bottone = Button::new(tenue(format!("{segno}  {titolo}"))).frame(false);
-    if ui.add(bottone).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-        aperto = !aperto;
+    let prima = aperto;
+    pieghevole(ui, &mut aperto, titolo, dentro);
+    if aperto != prima {
         ui.data_mut(|d| d.insert_temp(id, aperto));
     }
-    if aperto {
+}
+
+/// Lo stesso, per chi si ricorda da sé se è aperta.
+pub fn pieghevole(ui: &mut Ui, aperto: &mut bool, titolo: &str, dentro: impl FnOnce(&mut Ui)) {
+    let segno = if *aperto { segni::CARET_DOWN } else { segni::CARET_RIGHT };
+    let bottone = Button::new(tenue(format!("{segno}  {titolo}"))).frame(false);
+    if ui.add(bottone).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        *aperto = !*aperto;
+    }
+    if *aperto {
         dentro(ui);
     }
 }
@@ -139,7 +153,10 @@ pub fn casella(ui: &mut Ui, nome: &str, usata: bool, scelta: bool, colore: Optio
     r.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-const PRONTI: [(Colore, &str); 16] = [
+/// Non è un colore vero: nella tavolozza nessuno risulta scelto.
+pub const NESSUNO: Colore = Colore(9, 9, 9);
+
+pub const PRONTI: [(Colore, &str); 16] = [
     (Colore(3, 0, 0), "Rosso"),
     (Colore(3, 1, 0), "Arancio"),
     (Colore(3, 2, 0), "Ambra"),
@@ -186,7 +203,7 @@ pub fn scegli_colore(ui: &mut Ui, id: &str, c: &mut Colore) {
                 }
             });
         }
-        if !PRONTI.iter().any(|p| p.0 == *c) {
+        if *c != NESSUNO && !PRONTI.iter().any(|p| p.0 == *c) {
             ui.horizontal(|ui| {
                 let (area, _) = ui.allocate_exact_size(vec2(lato, 20.0), Sense::hover());
                 campione(ui.painter(), area, schermo(*c), None);

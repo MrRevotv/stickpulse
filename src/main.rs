@@ -14,6 +14,7 @@ mod led;
 mod logitech;
 mod miboxer;
 mod openrgb;
+mod reazioni;
 mod regole;
 mod simulatore;
 mod stile;
@@ -29,6 +30,7 @@ mod sc {
 }
 
 use config::{Colore, Condizione, Config, Led, Regola};
+use reazioni::Luce;
 use std::{
     sync::{Arc, Mutex},
     time::Instant,
@@ -99,8 +101,14 @@ pub struct Stato {
     evento: Option<Colore>,
     collegamenti: striscia::Collegamenti,
     openrgb: openrgb::Collegamento,
+    /// L'OpenRGB che accendiamo noi, quando non si è collegati.
+    programma_openrgb: openrgb::programma::Fase,
     hue: hue::Collegamento,
     prova: Option<(Regola, Instant)>,
+    /// La prova riguarda la luce in sé (per esempio i colori della strip): le scelte in `reazioni` non contano.
+    prova_grezza: bool,
+    /// Nel lampeggio in corso si vede il primo dei due colori.
+    prima_meta: bool,
     trova: Option<(Led, Instant)>,
     /// Il tasto di un pannello (PID) da far lampeggiare.
     trova_tasto: Option<(u16, Led, Instant)>,
@@ -116,6 +124,31 @@ pub struct Stato {
 pub type Condiviso = Arc<Mutex<Stato>>;
 
 impl Stato {
+    /// Il colore del gioco per questa luce, None = quello che mostra quando non succede niente.
+    fn evento_per(&self, luce: &Luce) -> Option<Colore> {
+        if self.pausa {
+            return None;
+        }
+        let regola = match &self.prova {
+            Some((r, _)) => r,
+            None => self.config.regole.iter().find(|r| Some(r.quando) == self.attiva)?,
+        };
+        self.config.reagisci(luce, regola, self.prima_meta, self.grezza())
+    }
+
+    /// Se si sta provando una luce in sé.
+    fn grezza(&self) -> bool {
+        self.prova.is_some() && self.prova_grezza
+    }
+
+    /// Come se ci fosse una situazione con questo colore fisso.
+    #[cfg(test)]
+    fn fingi(&mut self, colore: Option<Colore>) {
+        let r = config::regole_di_partenza().remove(0);
+        let fine = Instant::now() + std::time::Duration::from_secs(3600);
+        self.prova = colore.map(|colore| (Regola { colore, effetto: config::Effetto::Fisso, ..r }, fine));
+    }
+
     fn nuovo(config: Config) -> Condiviso {
         Arc::new(Mutex::new(Stato {
             config,
@@ -129,8 +162,11 @@ impl Stato {
             evento: None,
             collegamenti: Default::default(),
             openrgb: Default::default(),
+            programma_openrgb: Default::default(),
             hue: Default::default(),
             prova: None,
+            prova_grezza: false,
+            prima_meta: true,
             trova: None,
             trova_tasto: None,
             aggiornamento: aggiornamento::Fase::Fermo,

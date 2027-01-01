@@ -147,7 +147,7 @@ impl Finestra {
             let x = area.left() + 50.0;
             testo_corto(ui.painter(), pos2(x, y), n.left() - x - 8.0, r.quando.nome(), TextStyle::Button.resolve(ui.style()), TESTO);
             if risposta.clicked() {
-                (self.pagina, self.scelta, self.in_vista) = (Pagina::Colori, Some(r.quando), true);
+                (self.pagina, self.per_luci, self.scelta, self.in_vista) = (Pagina::Colori, false, Some(r.quando), true);
             }
         }
         if vere.len() > 1 {
@@ -184,7 +184,7 @@ impl Finestra {
         ];
         if self.config.openrgb.attivo {
             let (stato, colore) = altra(v.openrgb.aperto);
-            righe.push((segni::KEYBOARD, "Tastiera e mouse", stato, colore, Azione::Luci(AltraLuce::OpenRgb)));
+            righe.push((segni::KEYBOARD, "Tastiera, mouse e PC", stato, colore, Azione::Luci(AltraLuce::OpenRgb)));
         }
         if self.config.hue.attivo {
             let (stato, colore) = altra(v.hue.dove.is_some());

@@ -1,6 +1,6 @@
 [package]
 name = "stickpulse"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2024"
 description = "Luci e vibrazione dei joystick VIRPIL e WINWING Ursa Minor in base a quello che succede in Star Citizen"
 authors = ["MrRevo"]
@@ -25,7 +25,7 @@ tonic = "0.14"
 tonic-prost = "0.14"
 ureq = { version = "3", default-features = false, features = ["native-tls", "json"] }
 windows-registry = "0.101.0"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_LibraryLoader", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_LibraryLoader", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects"] }
 
 [build-dependencies]
 protox = "0.9"

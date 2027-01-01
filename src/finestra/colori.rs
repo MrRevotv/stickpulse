@@ -8,7 +8,7 @@ use crate::{
     stile::*,
 };
 use eframe::egui::{
-    self, Align, Align2, Button, Color32, CursorIcon, FontId, Layout, Rect, ScrollArea, Sense, Slider, Stroke, StrokeKind, TextStyle, Ui,
+    self, Align, Align2, Button, Color32, CursorIcon, FontId, Label, Layout, Rect, ScrollArea, Sense, Slider, Stroke, StrokeKind, TextStyle, Ui,
     UiBuilder, Vec2, pos2, vec2,
 };
 use egui_phosphor::regular as segni;
@@ -33,6 +33,14 @@ fn riassunto(r: &Regola) -> String {
 impl Finestra {
     pub(super) fn colori(&mut self, ui: &mut Ui, v: &Vista) {
         let area = colonna(ui.available_rect_before_wrap());
+        ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
+            segmenti(ui, &mut self.per_luci, &[(false, "Situazioni"), (true, "Luci")]);
+        });
+        ui.add_space(6.0);
+        if self.per_luci {
+            return pagina(ui, "luci", |ui| self.panoramica(ui, v));
+        }
+        let area = colonna(ui.available_rect_before_wrap());
         let editor = (area.width() * 0.4).clamp(330.0, 400.0);
         let sinistra = area.with_max_x(area.right() - editor - 20.0);
         let destra = area.with_min_x(area.right() - editor);
@@ -46,15 +54,14 @@ impl Finestra {
     }
 
     fn elenco(&mut self, ui: &mut Ui, v: &Vista) {
-        ui.horizontal(|ui| {
-            ui.heading("Situazioni");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if principale(ui, format!("{}  Aggiungi situazione", segni::PLUS)).clicked() {
-                    self.chiedi_situazione(Per::Joystick);
-                }
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), 40.0), Layout::right_to_left(Align::Center), |ui| {
+            if principale(ui, format!("{}  Aggiungi situazione", segni::PLUS)).clicked() {
+                self.chiedi_situazione(Per::Joystick);
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(Label::new(tenue("Vince quella più in alto. Trascina per cambiare l'ordine.")).wrap());
             });
         });
-        ui.label(tenue("Se succedono più cose insieme vince quella più in alto. Trascina le righe per cambiare l'ordine."));
         ui.add_space(4.0);
         ScrollArea::vertical().id_salt("elenco").auto_shrink(false).show(ui, |ui| {
             ui.set_max_width(ui.available_width() - 10.0);
@@ -125,7 +132,7 @@ impl Finestra {
             }
             None => {
                 campione(&p, quadro, self.config.standard.map_or(GRIGIO, schermo), None);
-                if self.config.standard.is_none() { "Colori del profilo VIRPIL" } else { "Colore scelto da te" }.into()
+                if self.config.standard.is_none() { "I colori di ogni dispositivo" } else { "Colore scelto da te" }.into()
             }
         };
         let x = area.left() + 82.0;
@@ -162,7 +169,7 @@ impl Finestra {
 
     fn editor(&mut self, ui: &mut Ui, v: &Vista) {
         let Some(i) = self.config.regole.iter().position(|r| r.attiva && Some(r.quando) == self.scelta) else {
-            return self.editor_standard(ui, v);
+            return self.editor_standard(ui);
         };
         let r = &mut self.config.regole[i];
         ui.heading(r.quando.nome());
@@ -170,9 +177,10 @@ impl Finestra {
         campione(ui.painter(), area, schermo(colore_adesso(r, self.inizio.elapsed())), None);
         ui.add_space(4.0);
         ui.push_id(r.quando, |ui| aspetto(ui, r, None, v.joystick.iter().any(|j| j.tipo == Tipo::Ursa)));
+        let copia = r.clone();
+        self.per_luce(ui, v, copia.quando, copia.colore);
         ui.add_space(8.0);
 
-        let copia = r.clone();
         ui.horizontal(|ui| {
             let in_prova = v.in_prova.as_ref().is_some_and(|p| p.quando == copia.quando);
             let testo = if in_prova { "In prova…".into() } else { format!("{}  Prova", segni::PLAY) };
@@ -199,23 +207,21 @@ impl Finestra {
         });
     }
 
-    fn editor_standard(&mut self, ui: &mut Ui, v: &Vista) {
+    fn editor_standard(&mut self, ui: &mut Ui) {
         ui.heading("Tutto il resto del tempo");
-        ui.label("Il colore dei joystick VIRPIL quando non succede niente, nei menu e a gioco chiuso.");
+        ui.label("Il colore di joystick, tastiera, mouse e PC quando non succede niente, nei menu e a gioco chiuso.");
         ui.add_space(4.0);
         let mut profilo = self.config.standard.is_none();
-        segmenti(ui, &mut profilo, &[(true, "Del profilo VIRPIL"), (false, "Scelto da te")]);
+        segmenti(ui, &mut profilo, &[(true, "Del dispositivo"), (false, "Scelto da te")]);
         ui.add_space(4.0);
         if profilo {
             self.config.standard = None;
-            ui.label(tenue("Restano i colori che hai impostato nel configuratore VIRPIL."));
+            ui.label(tenue("I VIRPIL tornano ai colori del loro profilo, tastiera, mouse e PC a com'erano. I VKB usano quello scelto nella loro pagina."));
         } else {
             scegli_colore(ui, "standard", self.config.standard.get_or_insert(Colore(0, 0, 3)));
         }
-        if self.config.striscia.attiva || v.joystick.iter().any(|j| j.tipo != Tipo::Virpil) {
-            ui.add_space(4.0);
-            ui.label(tenue("Pannelli, VKB, Ursa Minor e strip hanno il loro colore di riposo nella loro pagina."));
-        }
+        ui.add_space(4.0);
+        ui.label(tenue("I colori scelti nella pagina di una luce vengono prima di questo. Strip, Hue, Ursa Minor e pannelli usano solo quelli."));
     }
 }
 

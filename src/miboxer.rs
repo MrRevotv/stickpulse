@@ -6,6 +6,7 @@
 use crate::{
     Condiviso,
     config::{Chiusura, Config, Controller},
+    reazioni::Luce,
     striscia,
 };
 use aes::{
@@ -276,7 +277,7 @@ fn accendi() -> Value {
 fn voluto(condiviso: &Condiviso) -> Option<[f32; 3]> {
     let s = condiviso.lock().unwrap();
     let c = &s.config.striscia;
-    (c.usa(Controller::Miboxer) && !s.esci).then(|| striscia::rgb(c, s.evento.filter(|_| !s.pausa).unwrap_or(c.riposo)))
+    (c.usa(Controller::Miboxer) && !s.esci).then(|| striscia::rgb(c, s.evento_per(&Luce::Strip).unwrap_or(c.riposo)))
 }
 
 /// Mostra i colori finché serve o finché il controller risponde. `prima` è lo stato da rimettere alla fine.
@@ -517,7 +518,7 @@ mod prove {
         println!("collegato in {:?}", inizio.elapsed());
         for (nome, c, mezzo, volte) in [("veloce", SPENTO, 125, 64), ("lento", Colore(0, 0, 3), 500, 12)] {
             for i in 0..volte {
-                stato.lock().unwrap().evento = Some(if i % 2 == 0 { Colore(3, 0, 0) } else { c });
+                stato.lock().unwrap().fingi(Some(if i % 2 == 0 { Colore(3, 0, 0) } else { c }));
                 thread::sleep(Duration::from_millis(mezzo));
             }
             let s = stato.lock().unwrap();

@@ -8,6 +8,7 @@
 use crate::{
     Condiviso, Stato,
     config::{Colore, Controller, Ordine, SPENTO, Striscia},
+    reazioni::Luce,
 };
 use std::{
     collections::VecDeque,
@@ -161,7 +162,7 @@ fn colore(s: &Striscia, c: Colore) -> [u8; 3] {
 
 fn adesso(s: &Stato) -> (u16, [u8; 3]) {
     let c = &s.config.striscia;
-    let voluto = if s.esci { SPENTO } else { s.evento.filter(|_| !s.pausa).unwrap_or(c.riposo) };
+    let voluto = if s.esci { SPENTO } else { s.evento_per(&Luce::Strip).unwrap_or(c.riposo) };
     (c.quanti.min(MASSIMO), colore(c, voluto))
 }
 
@@ -437,7 +438,7 @@ fn senza_fili(condiviso: &Condiviso) {
 #[cfg(test)]
 mod prove {
     use super::*;
-    use crate::config::Config;
+    use crate::{config::Config, reazioni::Reazione};
 
     fn risposta(ordine: u32) -> Vec<u8> {
         pacchetto(2, &[&ordine.to_le_bytes()[..], &[2, -50i8 as u8, 192, 168, 1, 7]].concat())
@@ -490,7 +491,12 @@ mod prove {
         let mut s = stato.lock().unwrap();
         s.config.striscia = Striscia { luminosita: 100, riposo: Colore(0, 0, 3), ordine: Ordine::Rgb, ..Default::default() };
         assert_eq!(adesso(&s).1, [0, 0, 255]);
-        s.evento = Some(Colore(3, 0, 0));
+        s.fingi(Some(Colore(3, 0, 0)));
+        assert_eq!(adesso(&s).1, [255, 0, 0]);
+        // Chi non segue il gioco tiene il suo colore, ma provando la strip si vede quello provato.
+        s.config.imposta_reazione(Reazione { segue: false, ..Reazione::di_partenza(Luce::Strip) });
+        assert_eq!(adesso(&s).1, [0, 0, 255]);
+        s.prova_grezza = true;
         assert_eq!(adesso(&s).1, [255, 0, 0]);
         s.pausa = true;
         assert_eq!(adesso(&s).1, [0, 0, 255]);
@@ -522,7 +528,7 @@ mod prove {
         while inizio.elapsed() < Duration::from_secs(18) {
             // Un colore nuovo ogni 100 ms, come il lampeggio più veloce.
             let rosso = inizio.elapsed().as_millis() / 100 % 2 == 0;
-            stato.lock().unwrap().evento = Some(if rosso { Colore(3, 0, 0) } else { Colore(0, 0, 3) });
+            stato.lock().unwrap().fingi(Some(if rosso { Colore(3, 0, 0) } else { Colore(0, 0, 3) }));
             thread::sleep(Duration::from_millis(5));
         }
         let s = stato.lock().unwrap();

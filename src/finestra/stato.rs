@@ -3,11 +3,13 @@ use super::{AltraLuce, Pagina};
 use crate::{
     Condiviso, Gioco, Joystick, Tipo,
     aggiornamento::Fase,
-    config::{Colore, Condizione, Config, Controller, Effetto, Led, Regola, SPENTO},
+    config::{Colore, Condizione, Config, Controller, Led, Regola, SPENTO, Scheda},
     disegni::Disegno,
     hue,
     logitech::Logitech,
-    miboxer, openrgb, regole, sc,
+    miboxer, openrgb,
+    reazioni::Luce,
+    regole, sc,
     stile::*,
     striscia::{self, Linea},
 };
@@ -17,10 +19,10 @@ use eframe::egui::Color32;
 pub struct Vista {
     pub attiva: Option<Condizione>,
     pub in_prova: Option<Regola>,
-    /// Il colore dei joystick VIRPIL, None = quello del profilo.
-    pub colore: Option<Colore>,
-    /// Il colore della situazione in corso.
-    pub evento: Option<Colore>,
+    /// La prova riguarda le luci in sé, non una situazione.
+    pub prova_grezza: bool,
+    /// Nel lampeggio si vede il primo dei due colori.
+    pub prima_meta: bool,
     pub gioco: Gioco,
     pub joystick: Vec<Joystick>,
     pub wifi: Linea,
@@ -28,6 +30,7 @@ pub struct Vista {
     pub miboxer: Linea,
     pub scheda: Option<striscia::Scheda>,
     pub openrgb: openrgb::Collegamento,
+    pub programma_openrgb: openrgb::programma::Fase,
     pub hue: hue::Collegamento,
     pub errore_led: Option<String>,
     pub frame: Option<sc::TelemetryStreamResponse>,
@@ -45,8 +48,8 @@ impl Vista {
         Vista {
             attiva: s.attiva,
             in_prova: s.prova.as_ref().map(|p| p.0.clone()),
-            colore: s.colore,
-            evento: s.evento,
+            prova_grezza: s.prova.is_some() && s.prova_grezza,
+            prima_meta: s.prima_meta,
             gioco: s.gioco.clone(),
             joystick,
             wifi: s.collegamenti.wifi.clone(),
@@ -54,6 +57,7 @@ impl Vista {
             miboxer: s.collegamenti.miboxer.clone(),
             scheda: s.collegamenti.scheda,
             openrgb: s.openrgb.clone(),
+            programma_openrgb: s.programma_openrgb.clone(),
             hue: s.hue.clone(),
             errore_led: s.errore_led.clone(),
             frame: s.frame.clone(),
@@ -61,6 +65,21 @@ impl Vista {
             trova: s.trova.map(|t| t.0),
             pausa: s.pausa,
         }
+    }
+
+    /// La situazione in prova o, se non ce n'è, quella in corso.
+    fn regola<'a>(&'a self, c: &'a Config) -> Option<&'a Regola> {
+        self.in_prova.as_ref().or_else(|| c.regole.iter().find(|r| Some(r.quando) == self.attiva))
+    }
+
+    /// Il colore che il gioco dà a una luce, None = quello che mostra quando non succede niente.
+    pub fn evento_per(&self, c: &Config, luce: &Luce) -> Option<Colore> {
+        self.evento_a(c, luce, self.prima_meta)
+    }
+
+    fn evento_a(&self, c: &Config, luce: &Luce, prima_meta: bool) -> Option<Colore> {
+        let regola = self.regola(c).filter(|_| !self.pausa)?;
+        c.reagisci(luce, regola, prima_meta, self.prova_grezza)
     }
 
     pub fn collegato(&self) -> bool {
@@ -86,6 +105,9 @@ impl Vista {
         }
         if self.trova.is_some() {
             return "Ricerca dei LED".into();
+        }
+        if self.prova_grezza {
+            return "Prova delle luci".into();
         }
         if let Some(r) = &self.in_prova {
             return format!("Prova: {}", r.quando.nome());
@@ -134,16 +156,20 @@ pub fn luce(c: &Config, v: &Vista, j: &Joystick) -> Option<Color32> {
     if v.pausa || !usa(c, j) {
         return None;
     }
-    let regola = v.in_prova.as_ref().or_else(|| c.regole.iter().find(|r| Some(r.quando) == v.attiva));
+    let mia = Luce::Joystick(j.pid);
+    let evento = v.evento_per(c, &mia);
     match j.tipo {
         Tipo::Virpil if v.trova.is_some() => Some(Color32::WHITE),
-        Tipo::Virpil => v.colore.map(schermo),
-        Tipo::Vkb => Some(schermo(v.evento.unwrap_or(c.riposo_vkb))),
+        Tipo::Virpil => evento.or_else(|| c.led.iter().find_map(|l| c.a_riposo(j.pid, *l))).map(schermo),
+        Tipo::Vkb => {
+            let riposo = || c.luci_vkb(j.pid).iter().find_map(|n| c.a_riposo(j.pid, (Scheda::OnBoard, *n)));
+            Some(schermo(evento.or_else(riposo).unwrap_or(c.riposo_vkb)))
+        }
         Tipo::Ursa => {
             let forza = |c: Colore| c.0.max(c.1).max(c.2).min(3) as f32 / 3.0;
-            let quanto = match (regola, v.evento) {
+            let quanto = match (v.evento_a(c, &mia, true), evento) {
                 // Due colori ugualmente forti sulla luce bianca sono acceso e spento.
-                (Some(r), Some(e)) if r.effetto != Effetto::Fisso && e != r.colore && forza(e) == forza(r.colore) => 0.0,
+                (Some(primo), Some(e)) if e != primo && forza(e) == forza(primo) => 0.0,
                 (_, Some(e)) => forza(e),
                 _ => c.luce_ursa as f32 / 100.0,
             };
@@ -163,7 +189,19 @@ pub fn luce(c: &Config, v: &Vista, j: &Joystick) -> Option<Color32> {
 /// Il colore della strip, None = spenta o non collegata.
 pub fn luce_strip(c: &Config, v: &Vista) -> Option<Color32> {
     let accesa = c.striscia.attiva && !v.pausa && v.strip_collegata(c);
-    accesa.then(|| schermo(v.evento.unwrap_or(c.striscia.riposo)))
+    accesa.then(|| schermo(v.evento_per(c, &Luce::Strip).unwrap_or(c.striscia.riposo)))
+}
+
+/// Il colore di una luce qualsiasi, None = non lo decide StickPulse.
+pub fn luce_di(c: &Config, v: &Vista, quale: &Luce) -> Option<Color32> {
+    let riposo = match quale {
+        Luce::Joystick(pid) => return v.joystick.iter().find(|j| j.pid == *pid).and_then(|j| luce(c, v, j)),
+        Luce::Strip => return luce_strip(c, v),
+        Luce::Hue => v.hue.dove.as_ref().map(|_| c.hue.riposo)?,
+        // Con un colore per LED non ce n'è uno solo da mostrare.
+        Luce::Pc(nome) => c.standard.filter(|_| c.openrgb.personale(nome).is_none()),
+    };
+    v.evento_per(c, quale).or(riposo).filter(|_| !v.pausa).map(schermo)
 }
 
 /// Che cosa mostra un dispositivo, in parole.
@@ -185,10 +223,16 @@ pub fn mostra(c: &Config, v: &Vista, j: &Joystick) -> String {
     if v.trova.is_some() && j.tipo == Tipo::Virpil {
         return "Un LED lampeggia".into();
     }
-    if let Some(quando) = v.in_prova.as_ref().map(|r| r.quando).or(v.attiva) {
-        return quando.nome().into();
+    if v.prova_grezza {
+        return "In prova".into();
+    }
+    if v.evento_per(c, &Luce::Joystick(j.pid)).is_some()
+        && let Some(r) = v.regola(c)
+    {
+        return r.quando.nome().into();
     }
     match j.tipo {
+        Tipo::Virpil | Tipo::Vkb if c.personale(j.pid).is_some_and(|p| !p.colori.is_empty()) => "I tuoi colori".into(),
         Tipo::Vkb => "Colore di riposo".into(),
         Tipo::Ursa => format!("Luce al {}%", c.luce_ursa),
         _ if c.standard.is_some() => "Colore scelto da te".into(),
@@ -293,7 +337,7 @@ pub fn passi(c: &Config, v: &Vista) -> [Passo; 3] {
             Some(("Apri dispositivo", Azione::Apri(j.pid))),
         ),
         _ if c.striscia.attiva => fatto(titolo, "Strip LED".into()),
-        _ if c.openrgb.attivo => fatto(titolo, "Tastiera e mouse".into()),
+        _ if c.openrgb.attivo => fatto(titolo, "Tastiera, mouse e PC".into()),
         _ if c.hue.attivo => fatto(titolo, "Philips Hue".into()),
         _ => manca(titolo, "Attacca il joystick o il pannello al PC: viene trovato da solo.", Some(("Vedi quali funzionano", Azione::Vai(Pagina::Dispositivi)))),
     };
@@ -388,11 +432,20 @@ pub fn problemi(c: &Config, v: &Vista) -> Vec<Problema> {
             bottone: Some(("Apri Strip LED", Azione::Luci(AltraLuce::Strip))),
         });
     }
-    if c.openrgb.attivo && !v.openrgb.aperto {
+    use openrgb::programma::Fase as Programma;
+    let (rimedio, dettaglio) = match &v.programma_openrgb {
+        // Ci sta già pensando StickPulse.
+        Programma::Cerco | Programma::Avvio | Programma::Scarico => ("", None),
+        Programma::Manca => ("Serve OpenRGB: StickPulse lo scarica e lo usa da solo.", None),
+        Programma::SenzaServer => ("OpenRGB è già aperto: chiudilo, e ci pensa StickPulse.", None),
+        Programma::SenzaVisualC => ("Manca Microsoft Visual C++, che serve a OpenRGB.", None),
+        Programma::Errore(e) => ("OpenRGB non funziona: prova a scaricarlo di nuovo.", Some(e.clone())),
+    };
+    if c.openrgb.attivo && !v.openrgb.aperto && !rimedio.is_empty() {
         p.push(Problema {
-            testo: "Tastiera e mouse non sono collegati".into(),
-            rimedio: "Apri OpenRGB e, nella scheda SDK Server, premi Start Server.".into(),
-            dettaglio: v.openrgb.errore.clone(),
+            testo: "Tastiera, mouse e PC non sono collegati".into(),
+            rimedio: rimedio.into(),
+            dettaglio,
             bottone: Some(("Apri la scheda", Azione::Luci(AltraLuce::OpenRgb))),
         });
     }

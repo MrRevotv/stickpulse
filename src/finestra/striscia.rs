@@ -1,15 +1,15 @@
 //! La pagina delle altre luci, e la scheda della strip LED: collegamento, quantità di luce, colore di riposo.
-use super::{AltraLuce, DURATA_PROVA, Finestra, pezzi::*, stato::*};
+use super::{AltraLuce, Finestra, luci::{come_reagisce, i_tuoi_colori}, pezzi::*, stato::*};
 use crate::{
     config::{Chiusura, Colore, Controller, Effetto, Ordine, SPENTO, Striscia, regole_di_partenza},
     disegni::{Disegno, dispositivo},
     miboxer,
+    reazioni::Luce,
     stile::*,
     striscia::{self, Linea, Rete},
 };
 use eframe::egui::{Align, Color32, Grid, Layout, Margin, Rect, Slider, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2};
 use egui_phosphor::regular as segni;
-use std::time::Instant;
 
 fn riassunto_ritardo(l: &Linea) -> String {
     let Some(r) = l.ritardo() else { return "misuro il ritardo…".into() };
@@ -20,7 +20,7 @@ fn riassunto_ritardo(l: &Linea) -> String {
 
 impl Finestra {
     pub(super) fn altre_luci(&mut self, ui: &mut Ui, v: &Vista) {
-        let voci = [(AltraLuce::Strip, "Strip LED"), (AltraLuce::OpenRgb, "Tastiera e mouse"), (AltraLuce::Hue, "Philips Hue")];
+        let voci = [(AltraLuce::Strip, "Strip LED"), (AltraLuce::OpenRgb, "Tastiera, mouse e PC"), (AltraLuce::Hue, "Philips Hue")];
         segmenti(ui, &mut self.altra_luce, &voci);
         match self.altra_luce {
             AltraLuce::Strip => self.striscia(ui, v),
@@ -60,7 +60,9 @@ impl Finestra {
         }
         scheda(ui, |ui| self.luce_della_strip(ui, esp32));
         scheda(ui, |ui| {
-            ui.heading("Quando non succede niente");
+            ui.heading("Nel gioco");
+            come_reagisce(ui, &mut self.config, &Luce::Strip, true);
+            i_tuoi_colori(ui, &self.config, &Luce::Strip);
             ui.scope(|ui| {
                 ui.set_max_width(376.0);
                 scegli_colore(ui, "riposo", &mut self.config.striscia.riposo);
@@ -116,15 +118,19 @@ impl Finestra {
         }
         ui.add_space(4.0);
         ui.label("Controlla i colori");
+        let mut da_provare = None;
         ui.horizontal(|ui| {
             for (nome, colore) in [("Rosso", Colore(3, 0, 0)), ("Verde", Colore(0, 3, 0)), ("Blu", Colore(0, 0, 3))] {
                 if ui.button(format!("{}  {nome}", segni::PLAY)).on_hover_text("Per 3 secondi, su tutti i dispositivi").clicked() {
                     let mut r = regole_di_partenza().swap_remove(0);
                     (r.colore, r.effetto) = (colore, Effetto::Fisso);
-                    self.condiviso.lock().unwrap().prova = Some((r, Instant::now() + DURATA_PROVA));
+                    da_provare = Some(r);
                 }
             }
         });
+        if let Some(r) = da_provare {
+            self.prova_luci(&r);
+        }
         if !esp32 {
             ui.label(tenue("Se i colori sono scambiati, scambia i fili sui morsetti del controller, a corrente staccata."));
             return;
@@ -132,7 +138,7 @@ impl Finestra {
         ui.label(tenue("Se premendo Rosso si accende un altro colore, cambia l'ordine."));
         ui.scope(|ui| {
             ui.set_max_width(480.0);
-            segmenti(ui, &mut s.ordine, &[(Ordine::Grb, "GRB (WS2812B)"), (Ordine::Rgb, "RGB"), (Ordine::Brg, "BRG")]);
+            segmenti(ui, &mut self.config.striscia.ordine, &[(Ordine::Grb, "GRB (WS2812B)"), (Ordine::Rgb, "RGB"), (Ordine::Brg, "BRG")]);
         });
     }
 }

@@ -91,12 +91,24 @@ impl Finestra {
             ui.label("In pausa i dispositivi sono lasciati liberi. Premi Riprendi, in alto, per scegliere le luci.");
         } else {
             match j.tipo {
-                Tipo::Virpil => self.virpil(ui, v),
+                Tipo::Virpil => {
+                    self.virpil(ui, v);
+                    self.colori_personali(ui, j);
+                }
                 Tipo::PannelloVirpil | Tipo::Logitech(_) => self.pannello(ui, j),
-                Tipo::Ursa => self.ursa(ui),
-                Tipo::Vkb => self.vkb(ui, j),
+                Tipo::Ursa => {
+                    self.ursa(ui);
+                    self.colori_personali(ui, j);
+                }
+                Tipo::Vkb => {
+                    self.vkb(ui, j);
+                    self.colori_personali(ui, j);
+                    self.riposo_vkb(ui);
+                }
             }
         }
+        // Aprire la scheda non basta per avere colori propri.
+        self.config.personali.retain(|p| !p.colori.is_empty());
         ui.add_space(4.0);
         ui.label(tenue(format!("Nome USB: {}, PID {:04X}", j.nome, j.pid)));
     }
@@ -123,7 +135,7 @@ impl Finestra {
                 });
             }
         });
-        ui.label(tenue("Questa scelta vale per tutti i joystick VIRPIL collegati. I colori si decidono nella pagina Colori."));
+        ui.label(tenue("Questa scelta vale per tutti i joystick VIRPIL collegati. I colori delle situazioni si decidono nella pagina Colori."));
     }
 
     /// File di dieci caselle numerate.
@@ -166,7 +178,7 @@ impl Finestra {
                     self.ricerca = Some(0);
                 }
                 if !self.config.led.is_empty() && ui.add(Button::new(format!("{}  Prova", segni::PLAY)).min_size(vec2(0.0, 36.0))).clicked() {
-                    self.prova(&regole_di_partenza()[1]);
+                    self.prova_luci(&regole_di_partenza()[1]);
                 }
             });
             ui.label(tenue("La ricerca fa lampeggiare i LED uno alla volta e tu dici quali vedi."));
@@ -215,7 +227,7 @@ impl Finestra {
         if principale(ui, format!("{}  Prova luce e vibrazione", segni::PLAY)).clicked() {
             let mut r = regole_di_partenza().swap_remove(1);
             (r.vibrazione, r.forza) = (Vibrazione::Impulsi, 60);
-            self.prova(&r);
+            self.prova_luci(&r);
         }
     }
 
@@ -260,13 +272,18 @@ impl Finestra {
             });
             ui.label(tenue(if piene { "Per aggiungerne un'altra togline prima una." } else { "Le manette S-TECS usano 0, 1, 2, 3 e 10. I moduli hanno numeri dal 10 in su." }));
         });
-        ui.add_space(8.0);
-        ui.label(forte("Quando non succede niente"));
-        ui.scope(|ui| {
-            ui.set_max_width(376.0);
-            scegli_colore(ui, "riposo", &mut self.config.riposo_vkb);
+    }
+
+    /// Il colore delle luci che non ne hanno uno loro: un VKB non sa tornare da solo al profilo.
+    fn riposo_vkb(&mut self, ui: &mut Ui) {
+        altro(ui, "riposo-vkb", "Colore di tutti i VKB", |ui| {
+            ui.label(tenue("Per le luci senza un colore tuo, se non ne hai scelto uno nemmeno in Colori."));
+            ui.scope(|ui| {
+                ui.set_max_width(376.0);
+                scegli_colore(ui, "riposo", &mut self.config.riposo_vkb);
+            });
         });
-        ui.label(tenue("Vale per tutti i VKB. Le luci che non hanno tutti i colori mostrano solo quanto è forte quello scelto."));
+        ui.label(tenue("Le luci che non hanno tutti i colori mostrano solo quanto è forte quello scelto."));
         ui.label(tenue("Per riavere i colori del profilo spegni qui il joystick, poi scollegalo e ricollegalo."));
     }
 
