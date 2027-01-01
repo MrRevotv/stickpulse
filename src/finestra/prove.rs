@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     Stato, Tipo,
-    config::{Colore, Controller, SPENTO, Scheda, Tasto, Vibrazione, regole_di_partenza},
+    config::{Colore, Controller, Effetto, SPENTO, Scheda, Tasto, Vibrazione, regole_di_partenza},
     hue,
     logitech::Logitech,
     openrgb,
@@ -463,7 +463,7 @@ fn i_disegni_mostrano_quello_che_fa_ogni_luce() {
     f.condiviso.lock().unwrap().attiva = Some(quando);
     f.config.imposta_reazione(Reazione { luce: strip.clone(), segue: true, lampeggia: false, eccezioni: vec![(quando, Eccezione::Colore(verde))] });
     assert_eq!((evento(&f, &stick), evento(&f, &strip)), (Some(rosso), Some(verde)));
-    f.condiviso.lock().unwrap().prima_meta = false;
+    f.condiviso.lock().unwrap().passo = 1;
     assert_eq!((evento(&f, &stick), evento(&f, &strip)), (Some(SPENTO), Some(verde)));
     assert_eq!(eccezioni(&f.config, &strip), [quando]);
     // Chi non segue il gioco si accende solo se si prova la luce in sé.
@@ -506,4 +506,52 @@ fn un_eccezione_si_mette_e_si_toglie() {
         assert_eq!(f.config.reazione(&Luce::Strip).eccezione(r.quando), atteso);
         assert_eq!(f.config.reazione(&Luce::Joystick(1)).eccezione(r.quando), None);
     }
+}
+
+#[test]
+fn il_colore_aggiunto_si_distingue() {
+    let mut r = regole_di_partenza().into_iter().find(|r| r.effetto == Effetto::Veloce).unwrap();
+    while r.colori().len() < crate::config::Regola::MASSIMO_COLORI {
+        let c = super::colori::nuovo_colore(&r, None);
+        assert!(!r.colori().contains(&c));
+        r.altri.push(c);
+    }
+    // Sui pannelli solo i colori che hanno, mai uguale a quelli accanto.
+    let l = Logitech::Switch;
+    (r.colore, r.alterna) = (l.colori().iter().find(|c| c.0 != SPENTO).unwrap().0, SPENTO);
+    r.altri.clear();
+    for _ in 0..4 {
+        let c = super::colori::nuovo_colore(&r, Some(l));
+        assert!(l.colori().iter().any(|v| v.0 == c) && c != r.colore && Some(&c) != r.colori().last());
+        r.altri.push(c);
+    }
+}
+
+/// Con il pulsante si arriva al massimo e non oltre; la X toglie quello giusto.
+#[test]
+fn i_colori_si_aggiungono_e_si_tolgono() {
+    use crate::config::Regola;
+    let (ctx, _) = finestra();
+    let mut r = regole_di_partenza().into_iter().find(|r| r.effetto == Effetto::Veloce).unwrap();
+    let area = std::cell::Cell::new(Rect::NOTHING);
+    let premi = |r: &mut Regola, dove: fn(Rect) -> Pos2| {
+        let mut disegna = |ui: &mut Ui| {
+            super::colori::altri_colori(ui, r, None);
+            area.set(ui.min_rect());
+        };
+        giro(&ctx, vec![], &mut disegna);
+        giro(&ctx, vec![], &mut disegna);
+        let punto = dove(area.get());
+        clic(&ctx, punto, disegna);
+    };
+    for quanti in 3..=Regola::MASSIMO_COLORI {
+        premi(&mut r, |a| a.left_bottom() + vec2(20.0, -18.0));
+        assert_eq!(r.colori().len(), quanti);
+    }
+    let altri = r.altri.clone();
+    // Arrivati al massimo il pulsante non c'è più: lì sotto resta la tavolozza dell'ultimo.
+    premi(&mut r, |a| a.left_bottom() + vec2(20.0, -18.0));
+    assert_eq!(r.altri, altri);
+    premi(&mut r, |a| a.right_top() + vec2(-17.0, 22.0));
+    assert_eq!(r.altri, altri[1..]);
 }

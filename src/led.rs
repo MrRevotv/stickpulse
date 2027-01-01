@@ -153,7 +153,7 @@ impl Aperto {
 }
 
 pub fn colore_adesso(r: &Regola, da: Duration) -> Colore {
-    if r.effetto.prima_meta(da) { r.colore } else { r.alterna }
+    r.al_passo(r.effetto.passo(da))
 }
 
 /// La regola in corso e da quando. È una per tutti: ogni luce ci reagisce a modo suo, ma negli stessi tempi.
@@ -199,7 +199,7 @@ impl Corso {
             _ => 0,
         };
         let luce = regola.and_then(|r| {
-            let colore = c.reagisci(&chi, r, true, grezza)?;
+            let colore = c.reagisci(&chi, r, 0, grezza)?;
             let effetto = if mia.lampeggia { r.effetto } else { Effetto::Fisso };
             Some(ursa::luce(&Regola { colore, effetto, ..r.clone() }, da))
         });
@@ -227,7 +227,7 @@ fn decidi(s: &mut Stato, corso: &mut Corso, ora: Instant) -> Option<Luci> {
     };
     corso.segui(regola, ora);
     s.evento = corso.regola.as_ref().map(|r| colore_adesso(r, ora - corso.da));
-    s.prima_meta = corso.regola.as_ref().is_none_or(|r| r.effetto.prima_meta(ora - corso.da));
+    s.passo = corso.regola.as_ref().map_or(0, |r| r.effetto.passo(ora - corso.da));
     s.colore = s.evento.or(s.config.standard);
     // La ricerca riguarda solo i VIRPIL: strip e VKB continuano a seguire il gioco.
     s.trova.map(|(led, fine)| {
@@ -616,11 +616,17 @@ mod prove {
     }
 
     #[test]
-    fn il_lampeggio_alterna_i_due_colori() {
+    fn il_lampeggio_alterna_i_colori() {
         let mut r = crate::config::regole_di_partenza().remove(1);
         r.effetto = crate::config::Effetto::Lento;
         assert_eq!(colore_adesso(&r, Duration::from_millis(100)), r.colore);
         assert_eq!(colore_adesso(&r, Duration::from_millis(600)), r.alterna);
+        assert_eq!(colore_adesso(&r, Duration::from_millis(1100)), r.colore);
+        let (verde, blu) = (Colore(0, 3, 0), Colore(0, 0, 3));
+        r.altri = vec![verde, blu];
+        let visti = [100, 600, 1100, 1600, 2100].map(|n| colore_adesso(&r, Duration::from_millis(n)));
+        assert_eq!(visti, [r.colore, r.alterna, verde, blu, r.colore]);
+        r.effetto = Effetto::Fisso;
         assert_eq!(colore_adesso(&r, Duration::from_millis(1100)), r.colore);
     }
 
@@ -684,7 +690,7 @@ mod prove {
         assert_eq!((s.evento_per(&luce), s.evento_per(&Luce::Strip)), (Some(rosso), Some(blu)));
         s.prova_grezza = true;
         decidi(&mut s, &mut corso, ms(900));
-        assert_eq!((s.evento_per(&luce), s.prova_grezza, s.prima_meta), (None, false, true));
+        assert_eq!((s.evento_per(&luce), s.prova_grezza, s.passo), (None, false, 0));
     }
 
     /// Ogni LED ha il suo colore quando è tranquillo, e chi non segue il gioco li tiene sempre.

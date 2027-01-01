@@ -206,7 +206,7 @@ pub fn scegli_colore(ui: &mut Ui, id: &str, c: &mut Colore) {
         if *c != NESSUNO && !PRONTI.iter().any(|p| p.0 == *c) {
             ui.horizontal(|ui| {
                 let (area, _) = ui.allocate_exact_size(vec2(lato, 20.0), Sense::hover());
-                campione(ui.painter(), area, schermo(*c), None);
+                campione(ui.painter(), area, schermo(*c));
                 ui.label(tenue("Colore scelto"));
             });
         }

@@ -60,7 +60,7 @@ impl Finestra {
                 ui.painter().rect(area, 8.0, if r.attiva { SOPRA } else { SCHEDA }, Stroke::new(1.0, LINEA), StrokeKind::Inside);
                 let mut x = area.left() + 12.0;
                 if r.attiva {
-                    campione(ui.painter(), Rect::from_center_size(pos2(x + 6.0, area.center().y), Vec2::splat(13.0)), schermo(r.colore), None);
+                    campione(ui.painter(), Rect::from_center_size(pos2(x + 6.0, area.center().y), Vec2::splat(13.0)), schermo(r.colore));
                     x += 20.0;
                 }
                 let colore = if r.attiva { TESTO } else { TENUE };

@@ -2,7 +2,6 @@
 use super::{AltraLuce, Finestra, Pagina, pezzi::*, stato::*};
 use crate::{
     Gioco,
-    config::Effetto,
     regole,
     stile::*,
 };
@@ -139,8 +138,7 @@ impl Finestra {
         for r in vere.iter().take(5) {
             let (area, risposta) = riga(ui, 44.0, r.quando.nome());
             let y = area.center().y;
-            let secondo = (r.effetto != Effetto::Fisso).then(|| schermo(r.alterna));
-            campione(ui.painter(), Rect::from_center_size(pos2(area.left() + 19.0, y), vec2(38.0, 26.0)), schermo(r.colore), secondo);
+            campione_regola(ui.painter(), Rect::from_center_size(pos2(area.left() + 19.0, y), vec2(38.0, 26.0)), r);
             let nota = if v.attiva == Some(r.quando) { "si vede adesso" } else { "coperta" };
             let carattere = TextStyle::Small.resolve(ui.style());
             let n = ui.painter().text(pos2(area.right(), y), Align2::RIGHT_CENTER, nota, carattere, TENUE);

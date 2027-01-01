@@ -1,7 +1,7 @@
 //! Gli Ursa Minor di WINWING (WINCTRL): una sola luce bianca nella base e un motore nell'impugnatura.
 //! Formato dei pacchetti: github.com/rswilem/winctrl-xplane-plugin e github.com/rtroncoso/ursa-minor-ffb
 //! Questo comando vale subito e non scrive niente nella memoria del joystick.
-use crate::config::{Colore, Effetto, Regola};
+use crate::config::{Colore, Regola};
 use std::time::Duration;
 
 pub const WINWING: u16 = 0x4098;
@@ -55,21 +55,16 @@ fn forza(c: Colore) -> u8 {
 }
 
 pub fn luce(r: &Regola, da: Duration) -> u8 {
-    let (prima, seconda) = (forza(r.colore), forza(r.alterna));
-    if r.effetto == Effetto::Fisso || r.effetto.prima_meta(da) {
-        prima
-    } else if prima == seconda {
-        // Due colori ugualmente forti qui sarebbero una luce ferma.
-        0
-    } else {
-        seconda
-    }
+    let (colori, passo) = (r.colori(), r.effetto.passo(da));
+    let uguali = colori.iter().all(|c| forza(*c) == forza(r.colore));
+    // Colori tutti ugualmente forti qui sarebbero una luce ferma.
+    if uguali && !passo.is_multiple_of(2) { 0 } else { forza(r.al_passo(passo)) }
 }
 
 #[cfg(test)]
 mod prove {
     use super::*;
-    use crate::config::{SPENTO, regole_di_partenza};
+    use crate::config::{Effetto, SPENTO, regole_di_partenza};
 
     /// Gli stessi byte dei due progetti da cui viene il formato.
     #[test]
@@ -105,6 +100,13 @@ mod prove {
             r.alterna = alterna;
             assert_eq!((luce(&r, Duration::ZERO), luce(&r, meta)), (255, atteso));
         }
+        // Tre colori ugualmente forti, poi con uno più debole.
+        let passi = |r: &Regola| [0, 1, 2, 3].map(|n| luce(r, Duration::from_millis(500 * n + 100)));
+        (r.alterna, r.altri) = (Colore(0, 0, 3), vec![Colore(0, 3, 0)]);
+        assert_eq!(passi(&r), [255, 0, 255, 0]);
+        r.altri = vec![Colore(0, 1, 0)];
+        assert_eq!(passi(&r), [255, 255, 85, 255]);
+        r.altri.clear();
         (r.colore, r.alterna) = (SPENTO, Colore(3, 3, 3));
         assert_eq!((luce(&r, Duration::ZERO), luce(&r, meta)), (0, 255));
     }

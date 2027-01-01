@@ -8,7 +8,7 @@ use crate::{
     stile::*,
 };
 use eframe::egui::{
-    self, Align, Align2, Button, Color32, CursorIcon, FontId, Label, Layout, Rect, ScrollArea, Sense, Slider, Stroke, StrokeKind, TextStyle, Ui,
+    self, Align, Align2, Button, CursorIcon, FontId, Label, Layout, Rect, ScrollArea, Sense, Slider, Stroke, StrokeKind, TextStyle, Ui,
     UiBuilder, Vec2, pos2, vec2,
 };
 use egui_phosphor::regular as segni;
@@ -23,6 +23,9 @@ fn riassunto(r: &Regola) -> String {
         parti.push(format!("{verso} {:.0}{}", r.soglia, s.unita));
     }
     parti.push(r.effetto.nome().to_lowercase());
+    if r.colori().len() > 2 {
+        parti.push(format!("{} colori", r.colori().len()));
+    }
     if r.vibrazione != Vibrazione::No {
         parti.push("vibra".into());
     }
@@ -127,11 +130,11 @@ impl Finestra {
         let quadro = Rect::from_center_size(pos2(area.left() + 51.0, y), vec2(38.0, 26.0));
         let sotto = match regola {
             Some(g) => {
-                campione(&p, quadro, schermo(g.colore), (g.effetto != Effetto::Fisso).then(|| schermo(g.alterna)));
+                campione_regola(&p, quadro, g);
                 riassunto(g)
             }
             None => {
-                campione(&p, quadro, self.config.standard.map_or(GRIGIO, schermo), None);
+                campione(&p, quadro, self.config.standard.map_or(GRIGIO, schermo));
                 if self.config.standard.is_none() { "I colori di ogni dispositivo" } else { "Colore scelto da te" }.into()
             }
         };
@@ -174,7 +177,7 @@ impl Finestra {
         let r = &mut self.config.regole[i];
         ui.heading(r.quando.nome());
         let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
-        campione(ui.painter(), area, schermo(colore_adesso(r, self.inizio.elapsed())), None);
+        campione(ui.painter(), area, schermo(colore_adesso(r, self.inizio.elapsed())));
         ui.add_space(4.0);
         ui.push_id(r.quando, |ui| aspetto(ui, r, None, v.joystick.iter().any(|j| j.tipo == Tipo::Ursa)));
         let copia = r.clone();
@@ -268,6 +271,7 @@ pub fn aspetto(ui: &mut Ui, r: &mut Regola, l: Option<Logitech>, vibra: bool) {
                 scegli_colore(ui, "secondo", &mut r.alterna);
             }
         }
+        altri_colori(ui, r, l);
     }
     ui.add_space(4.0);
     altro(ui, "altre", "Altre opzioni", |ui| {
@@ -285,9 +289,50 @@ pub fn aspetto(ui: &mut Ui, r: &mut Regola, l: Option<Logitech>, vibra: bool) {
     });
 }
 
+/// Dal terzo colore in poi.
+pub fn altri_colori(ui: &mut Ui, r: &mut Regola, l: Option<Logitech>) {
+    let mut togli = None;
+    for (i, c) in r.altri.iter_mut().enumerate() {
+        ui.add_space(4.0);
+        let nome = format!("Colore {}", i + 3);
+        ui.horizontal(|ui| {
+            ui.label(&nome);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let b = ui.add(Button::new(segni::X).min_size(vec2(34.0, 30.0)));
+                b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Togli: {nome}")));
+                if b.on_hover_text("Togli questo colore").clicked() {
+                    togli = Some(i);
+                }
+            });
+        });
+        tinta(ui, &nome, c, l);
+    }
+    if let Some(i) = togli {
+        r.altri.remove(i);
+    }
+    // Dove c'è una luce sola, accesa o spenta, non c'è altro da aggiungere.
+    if r.altri.len() + 2 < Regola::MASSIMO_COLORI && l.is_none_or(|l| l.colori().len() > 2) {
+        ui.add_space(4.0);
+        if ui.add(Button::new(format!("{}  Aggiungi un colore", segni::PLUS)).min_size(vec2(0.0, 36.0))).clicked() {
+            r.altri.push(nuovo_colore(r, l));
+        }
+    }
+}
+
+/// Uno che nella situazione non c'è ancora, o almeno diverso da quelli che avrà accanto.
+pub fn nuovo_colore(r: &Regola, l: Option<Logitech>) -> Colore {
+    let pronti = match l {
+        Some(l) => l.colori().iter().map(|c| c.0).filter(|c| *c != SPENTO).collect(),
+        None => vec![Colore(3, 3, 3), Colore(0, 0, 3), Colore(3, 0, 0), Colore(0, 3, 0), Colore(3, 3, 0), Colore(2, 0, 3)],
+    };
+    let ci_sono = r.colori();
+    let accanto = [ci_sono.first(), ci_sono.last()];
+    let nuovo = pronti.iter().find(|c| !ci_sono.contains(c)).or_else(|| pronti.iter().find(|c| !accanto.contains(&Some(*c))));
+    nuovo.copied().unwrap_or(SPENTO)
+}
+
 /// Il campione di una regola, da mettere in una riga.
 pub fn quadretto(ui: &mut Ui, r: &Regola) {
     let (area, _) = ui.allocate_exact_size(vec2(38.0, 26.0), Sense::hover());
-    let secondo: Option<Color32> = (r.effetto != Effetto::Fisso).then(|| schermo(r.alterna));
-    campione(ui.painter(), area, schermo(r.colore), secondo);
+    campione_regola(ui.painter(), area, r);
 }

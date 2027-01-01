@@ -1,6 +1,6 @@
 //! L'aspetto comune alle finestre: colori, caratteri e pezzi disegnati a mano.
 //! L'interfaccia è tutta neutra, così l'unico colore forte è quello dei LED.
-use crate::config::Colore;
+use crate::config::{Colore, Regola};
 use eframe::egui::{
     self, Align2, Button, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Mesh, Painter, Pos2,
     Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, TextStyle, Ui, Vec2, pos2, vec2,
@@ -160,14 +160,23 @@ pub fn segmenti<T: PartialEq + Copy>(ui: &mut Ui, scelta: &mut T, voci: &[(T, &s
     }
 }
 
-/// Il campione di una regola: se lampeggia si vedono i due colori.
-pub fn campione(p: &Painter, area: Rect, primo: Color32, secondo: Option<Color32>) {
+pub fn campione(p: &Painter, area: Rect, colore: Color32) {
+    strisce(p, area, &[colore]);
+}
+
+/// Il campione di una regola: se lampeggia si vedono tutti i suoi colori.
+pub fn campione_regola(p: &Painter, area: Rect, r: &Regola) {
+    strisce(p, area, &r.colori().into_iter().map(schermo).collect::<Vec<_>>());
+}
+
+fn strisce(p: &Painter, area: Rect, colori: &[Color32]) {
     let raggio = (area.height() / 4.0).min(8.0);
-    p.rect_filled(area, raggio, primo);
-    if let Some(s) = secondo {
-        let metà = Rect::from_min_max(pos2(area.center().x, area.top()), area.max);
+    for (i, c) in colori.iter().enumerate() {
+        // Ognuna arriva fino in fondo e la successiva la copre: così a destra gli angoli restano tondi.
+        let x = area.left() + area.width() * i as f32 / colori.len() as f32;
         let r = raggio as u8;
-        p.rect_filled(metà, CornerRadius { nw: 0, sw: 0, ne: r, se: r }, s);
+        let angoli = if i == 0 { CornerRadius::same(r) } else { CornerRadius { nw: 0, sw: 0, ne: r, se: r } };
+        p.rect_filled(area.with_min_x(x), angoli, *c);
     }
     p.rect_stroke(area, raggio, Stroke::new(1.0, Color32::from_white_alpha(45)), StrokeKind::Inside);
 }

@@ -77,8 +77,8 @@ impl Config {
     }
 
     /// Il colore di una luce mentre vale questa regola, None = quello che mostra quando non succede niente.
-    /// `prima_meta` dice quale dei due colori si vede nel lampeggio. Con `grezza` si prova la luce in sé: le scelte non contano.
-    pub fn reagisci(&self, luce: &Luce, r: &Regola, prima_meta: bool, grezza: bool) -> Option<Colore> {
+    /// `passo` dice a che punto è il lampeggio. Con `grezza` si prova la luce in sé: le scelte non contano.
+    pub fn reagisci(&self, luce: &Luce, r: &Regola, passo: usize, grezza: bool) -> Option<Colore> {
         let mia = self.reazione_adesso(luce, grezza);
         if !mia.reagisce_a(r.quando) {
             return None;
@@ -93,10 +93,14 @@ impl Config {
         }
         // Le Hue non reggono i lampeggi.
         if mia.lampeggia && *luce != Luce::Hue {
-            return Some(if prima_meta { colore } else { r.alterna });
+            // Il colore scelto per questa luce prende il posto del primo.
+            return Some(Regola { colore, ..r.clone() }.al_passo(passo));
         }
         // Chi ha scelto lui lo spento vuole proprio quello.
-        Some(if scelto.is_none() && colore == SPENTO { r.alterna } else { colore })
+        if scelto.is_some() {
+            return scelto;
+        }
+        Some(r.colori().into_iter().find(|c| *c != SPENTO).unwrap_or(SPENTO))
     }
 }
 
@@ -111,29 +115,38 @@ mod prove {
         let mut r = c.regole.iter().find(|r| r.effetto == Effetto::Veloce).unwrap().clone();
         (r.colore, r.alterna) = (rosso, blu);
         let (stick, pc) = (Luce::Joystick(7), Luce::Pc("Dissipatore".into()));
-        assert_eq!([true, false].map(|m| c.reagisci(&pc, &r, m, false)), [Some(rosso), Some(blu)]);
-        assert_eq!([true, false].map(|m| c.reagisci(&Luce::Hue, &r, m, false)), [Some(rosso); 2]);
+        assert_eq!([0, 1].map(|m| c.reagisci(&pc, &r, m, false)), [Some(rosso), Some(blu)]);
+        assert_eq!([0, 1].map(|m| c.reagisci(&Luce::Hue, &r, m, false)), [Some(rosso); 2]);
 
         let mut mia = c.reazione(&pc);
         mia.lampeggia = false;
         c.imposta_reazione(mia.clone());
-        assert_eq!([true, false].map(|m| c.reagisci(&pc, &r, m, false)), [Some(rosso); 2]);
-        assert_eq!(c.reagisci(&stick, &r, false, false), Some(blu));
+        assert_eq!([0, 1].map(|m| c.reagisci(&pc, &r, m, false)), [Some(rosso); 2]);
+        assert_eq!(c.reagisci(&stick, &r, 1, false), Some(blu));
         mia.imposta(r.quando, Some(Eccezione::Colore(arancio)));
         c.imposta_reazione(mia.clone());
-        assert_eq!(c.reagisci(&pc, &r, false, false), Some(arancio));
+        assert_eq!(c.reagisci(&pc, &r, 1, false), Some(arancio));
         mia.imposta(r.quando, Some(Eccezione::Ignora));
         c.imposta_reazione(mia.clone());
-        assert_eq!((c.reagisci(&pc, &r, true, false), c.reagisci(&pc, &r, false, true)), (None, Some(blu)));
+        assert_eq!((c.reagisci(&pc, &r, 0, false), c.reagisci(&pc, &r, 1, true)), (None, Some(blu)));
 
         // Di una situazione che comincia da spento resta l'altro colore, ma lo spento scelto dall'utente resta spento.
         r.colore = SPENTO;
         mia.imposta(r.quando, None);
         c.imposta_reazione(mia.clone());
-        assert_eq!(c.reagisci(&pc, &r, true, false), Some(blu));
+        assert_eq!(c.reagisci(&pc, &r, 0, false), Some(blu));
         mia.imposta(r.quando, Some(Eccezione::Colore(SPENTO)));
         c.imposta_reazione(mia.clone());
-        assert_eq!(c.reagisci(&pc, &r, false, false), Some(SPENTO));
+        assert_eq!(c.reagisci(&pc, &r, 1, false), Some(SPENTO));
+
+        // Con più colori si vedono tutti in fila; il colore di una luce prende il posto del primo.
+        r.altri = vec![arancio];
+        assert_eq!([0, 1, 2, 3].map(|p| c.reagisci(&stick, &r, p, false)), [SPENTO, blu, arancio, SPENTO].map(Some));
+        c.imposta_reazione(Reazione { eccezioni: vec![(r.quando, Eccezione::Colore(rosso))], ..Reazione::di_partenza(stick.clone()) });
+        assert_eq!([0, 1, 2, 3].map(|p| c.reagisci(&stick, &r, p, false)), [rosso, blu, arancio, rosso].map(Some));
+        r.alterna = SPENTO;
+        assert_eq!(c.reagisci(&Luce::Hue, &r, 0, false), Some(arancio));
+        c.imposta_reazione(Reazione::di_partenza(stick));
 
         // Si salva e si rilegge, e tornando come le altre sparisce.
         let c2: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();

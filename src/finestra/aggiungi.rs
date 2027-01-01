@@ -180,7 +180,8 @@ impl Finestra {
         let r = &self.config.regole[i];
         let adatta = |c| if c == SPENTO { c } else { l.map_or(c, |l| l.adatta(c)) };
         let (colore, alterna) = (adatta(r.colore), adatta(r.alterna));
-        t.situazioni.push(Regola { attiva: true, vibrazione: Vibrazione::No, colore, alterna, ..r.clone() });
+        let altri = r.altri.iter().map(|c| adatta(*c)).collect();
+        t.situazioni.push(Regola { attiva: true, vibrazione: Vibrazione::No, colore, alterna, altri, ..r.clone() });
     }
 }
 

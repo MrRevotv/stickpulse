@@ -28,14 +28,14 @@ impl Effetto {
         }
     }
 
-    /// Se a questo punto si vede il primo dei due colori.
-    pub fn prima_meta(self, da: Duration) -> bool {
-        let mezzo = match self {
-            Effetto::Fisso => return true,
+    /// Quante volte il colore è già cambiato. Quale si vede lo dice `Regola::al_passo`.
+    pub fn passo(self, da: Duration) -> usize {
+        let ogni = match self {
+            Effetto::Fisso => return 0,
             Effetto::Lento => 500,
             Effetto::Veloce => 125,
         };
-        (da.as_millis() / mezzo).is_multiple_of(2)
+        (da.as_millis() / ogni) as usize
     }
 }
 
@@ -243,6 +243,9 @@ pub struct Regola {
     pub effetto: Effetto,
     /// Il colore con cui si alterna quando lampeggia.
     pub alterna: Colore,
+    /// Quelli che vengono dopo, prima di ricominciare dal primo.
+    #[serde(default, deserialize_with = "comprensibili")]
+    pub altri: Vec<Colore>,
     /// Usata solo dalle condizioni che hanno una soglia.
     pub soglia: f32,
     /// Secondi per cui il colore resta dopo che la condizione è finita.
@@ -252,6 +255,26 @@ pub struct Regola {
     /// Percentuale.
     #[serde(default = "forza_di_partenza")]
     pub forza: u8,
+}
+
+impl Regola {
+    /// Quanti colori può avere una situazione, contando i primi due.
+    pub const MASSIMO_COLORI: usize = 6;
+
+    /// Quelli che si vedono uno dopo l'altro: uno solo se non lampeggia.
+    pub fn colori(&self) -> Vec<Colore> {
+        let mut colori = vec![self.colore];
+        if self.effetto != Effetto::Fisso {
+            colori.push(self.alterna);
+            colori.extend(&self.altri);
+        }
+        colori
+    }
+
+    pub fn al_passo(&self, passo: usize) -> Colore {
+        let colori = self.colori();
+        colori[passo % colori.len()]
+    }
 }
 
 /// Un tasto di un pannello, con i suoi colori.
@@ -560,6 +583,7 @@ pub fn regole_di_partenza() -> Vec<Regola> {
         colore,
         effetto,
         alterna: SPENTO,
+        altri: vec![],
         soglia: quando.soglia().map_or(0.0, |s| s.partenza),
         durata,
         vibrazione: Vibrazione::No,
@@ -712,7 +736,12 @@ impl Config {
         self.led.retain(|(s, n)| (1..=s.quanti()).contains(n));
         self.tasti.retain(|t| (1..=t.led.0.quanti()).contains(&t.led.1));
         let regole = self.regole.iter_mut().chain(self.tasti.iter_mut().flat_map(|t| &mut t.situazioni));
-        let mut colori: Vec<&mut Colore> = regole.flat_map(|r| [&mut r.colore, &mut r.alterna]).collect();
+        let mut colori: Vec<&mut Colore> = vec![];
+        for r in regole {
+            r.altri.truncate(Regola::MASSIMO_COLORI - 2);
+            colori.extend([&mut r.colore, &mut r.alterna]);
+            colori.extend(&mut r.altri);
+        }
         colori.extend([&mut self.riposo_vkb, &mut self.striscia.riposo]);
         colori.extend(&mut self.standard);
         colori.extend(&mut self.hue.riposo);
@@ -844,6 +873,7 @@ mod prove {
         c.sistema();
         assert_eq!((c.regole[0].quando, c.regole[0].colore), (Missile, Colore(3, 0, 1)));
         assert_eq!((c.regole[0].vibrazione, c.regole[0].forza), (Vibrazione::No, 60));
+        assert_eq!(c.regole[0].colori(), [Colore(3, 0, 1), SPENTO]);
         assert_eq!((c.regole.len(), &c.led[..], &c.esclusi[..]), (45, &[(Scheda::Add, 2)][..], &[17297][..]));
     }
 
@@ -868,13 +898,14 @@ mod prove {
         let file = std::env::temp_dir().join(format!("stickpulse-mano-{}.json", std::process::id()));
         let testo = r#"{"regole":[
             {"quando":"DelFuturo","attiva":true,"colore":[3,0,1],"effetto":"Veloce","alterna":[0,0,0],"soglia":0.0,"durata":0.5},
-            {"quando":"Missile","attiva":false,"colore":[9,0,1],"effetto":"Lento","alterna":[0,0,4],"soglia":0.0,"durata":0.5}],
+            {"quando":"Missile","attiva":false,"colore":[9,0,1],"effetto":"Lento","alterna":[0,0,4],"altri":[[0,7,0],"boh",[1,1,1],[1,1,1],[1,1,1],[1,1,1]],"soglia":0.0,"durata":0.5}],
             "tasti":[{"pid":7},{"pid":8,"led":["OnBoard",2],"riposo":[0,200,0],"situazioni":[{"quando":"Boh"}]}],"luce_ursa":77}"#;
         // Con il segno che il Blocco note mette davanti.
         fs::write(&file, format!("\u{FEFF}{testo}")).unwrap();
         let (c, avviso) = Config::leggi(file.clone(), &file);
         assert_eq!((avviso, c.luce_ursa, c.regole.len()), (None, 77, 45));
         assert_eq!((c.regole[0].quando, c.regole[0].colore, c.regole[0].alterna), (Missile, Colore(3, 0, 1), Colore(0, 0, 3)));
+        assert_eq!(c.regole[0].altri, [Colore(0, 3, 0), Colore(1, 1, 1), Colore(1, 1, 1), Colore(1, 1, 1)]);
         assert_eq!(c.tasti, [Tasto { pid: 8, led: (Scheda::OnBoard, 2), riposo: Some(Colore(0, 3, 0)), situazioni: vec![] }]);
         // Quello che non si legge proprio si tiene da parte.
         fs::write(&file, b"\xFF\xFE{").unwrap();

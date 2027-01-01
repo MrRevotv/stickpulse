@@ -21,8 +21,8 @@ pub struct Vista {
     pub in_prova: Option<Regola>,
     /// La prova riguarda le luci in sé, non una situazione.
     pub prova_grezza: bool,
-    /// Nel lampeggio si vede il primo dei due colori.
-    pub prima_meta: bool,
+    /// A che punto è il lampeggio.
+    pub passo: usize,
     pub gioco: Gioco,
     pub joystick: Vec<Joystick>,
     pub wifi: Linea,
@@ -49,7 +49,7 @@ impl Vista {
             attiva: s.attiva,
             in_prova: s.prova.as_ref().map(|p| p.0.clone()),
             prova_grezza: s.prova.is_some() && s.prova_grezza,
-            prima_meta: s.prima_meta,
+            passo: s.passo,
             gioco: s.gioco.clone(),
             joystick,
             wifi: s.collegamenti.wifi.clone(),
@@ -74,12 +74,12 @@ impl Vista {
 
     /// Il colore che il gioco dà a una luce, None = quello che mostra quando non succede niente.
     pub fn evento_per(&self, c: &Config, luce: &Luce) -> Option<Colore> {
-        self.evento_a(c, luce, self.prima_meta)
+        self.evento_a(c, luce, self.passo)
     }
 
-    fn evento_a(&self, c: &Config, luce: &Luce, prima_meta: bool) -> Option<Colore> {
+    fn evento_a(&self, c: &Config, luce: &Luce, passo: usize) -> Option<Colore> {
         let regola = self.regola(c).filter(|_| !self.pausa)?;
-        c.reagisci(luce, regola, prima_meta, self.prova_grezza)
+        c.reagisci(luce, regola, passo, self.prova_grezza)
     }
 
     pub fn collegato(&self) -> bool {
@@ -167,7 +167,7 @@ pub fn luce(c: &Config, v: &Vista, j: &Joystick) -> Option<Color32> {
         }
         Tipo::Ursa => {
             let forza = |c: Colore| c.0.max(c.1).max(c.2).min(3) as f32 / 3.0;
-            let quanto = match (v.evento_a(c, &mia, true), evento) {
+            let quanto = match (v.evento_a(c, &mia, 0), evento) {
                 // Due colori ugualmente forti sulla luce bianca sono acceso e spento.
                 (Some(primo), Some(e)) if e != primo && forza(e) == forza(primo) => 0.0,
                 (_, Some(e)) => forza(e),

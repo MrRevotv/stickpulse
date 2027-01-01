@@ -71,6 +71,11 @@ pub fn apri(pagina: &str) -> eframe::Result {
     if ha("bianco") {
         config.regole.iter_mut().filter(|r| r.quando == Condizione::ScudiBassi).for_each(|r| r.colore = Colore(3, 3, 3));
     }
+    if ha("tanti") {
+        config.regole.iter_mut().filter(|r| r.quando == Condizione::ScudiBassi).for_each(|r| {
+            (r.alterna, r.altri) = (Colore(3, 0, 0), vec![Colore(0, 0, 3), Colore(3, 3, 3)]);
+        });
+    }
     config.hue.attivo = ha("hue");
     config.hue.aree = vec!["1".into()];
     let condiviso = Stato::nuovo(config.clone());

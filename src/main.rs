@@ -107,8 +107,8 @@ pub struct Stato {
     prova: Option<(Regola, Instant)>,
     /// La prova riguarda la luce in sé (per esempio i colori della strip): le scelte in `reazioni` non contano.
     prova_grezza: bool,
-    /// Nel lampeggio in corso si vede il primo dei due colori.
-    prima_meta: bool,
+    /// A che punto è il lampeggio in corso.
+    passo: usize,
     trova: Option<(Led, Instant)>,
     /// Il tasto di un pannello (PID) da far lampeggiare.
     trova_tasto: Option<(u16, Led, Instant)>,
@@ -133,7 +133,7 @@ impl Stato {
             Some((r, _)) => r,
             None => self.config.regole.iter().find(|r| Some(r.quando) == self.attiva)?,
         };
-        self.config.reagisci(luce, regola, self.prima_meta, self.grezza())
+        self.config.reagisci(luce, regola, self.passo, self.grezza())
     }
 
     /// Se si sta provando una luce in sé.
@@ -166,7 +166,7 @@ impl Stato {
             hue: Default::default(),
             prova: None,
             prova_grezza: false,
-            prima_meta: true,
+            passo: 0,
             trova: None,
             trova_tasto: None,
             aggiornamento: aggiornamento::Fase::Fermo,

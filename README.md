@@ -53,6 +53,8 @@ In **Colori** c'è l'elenco delle situazioni che cambiano le luci. Per ognuna sc
 per esempio scudi sotto una certa percentuale.
 
 - **Se ne succedono più insieme vince quella più in alto.** L'ordine si cambia trascinando le righe.
+- **Lampeggio a più colori**: di partenza i colori che si alternano sono due. Con **Aggiungi un colore** possono diventare fino a
+  sei, e si vedono uno dopo l'altro.
 - **Sistemi della nave**: alimentazione, motori, scudi, armi, radar, raffreddamento e luci esterne possono dare un colore da
   accesi o da spenti. Durano a lungo, quindi tienili in basso. In NAV gli scudi risultano spenti, perché li spegne il gioco.
 - **Vibrazione** (solo Ursa Minor): per ogni situazione un colpo solo, oppure a impulsi finché dura. Di partenza è spenta.
