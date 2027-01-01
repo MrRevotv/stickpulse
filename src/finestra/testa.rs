@@ -29,6 +29,7 @@ impl Finestra {
             (Pagina::Colori, segni::PALETTE, "Colori"),
             (Pagina::Dispositivi, segni::JOYSTICK, "Dispositivi"),
             (Pagina::Striscia, segni::LIGHTBULB, "Altre luci"),
+            (Pagina::Navi, segni::ROCKET, "Navi"),
             (Pagina::Dati, segni::GAUGE, "Dati"),
             (Pagina::Impostazioni, segni::GEAR_SIX, "Impostazioni"),
         ];

@@ -8,6 +8,7 @@ mod hue;
 mod impostazioni;
 mod inizio;
 mod luci;
+mod navi;
 mod openrgb;
 mod personali;
 mod pezzi;
@@ -50,6 +51,7 @@ pub enum Pagina {
     Colori,
     Dispositivi,
     Striscia,
+    Navi,
     Dati,
     Impostazioni,
 }
@@ -95,6 +97,8 @@ pub struct Finestra {
     /// Il tasto di pannello aperto (PID e LED) e la sua situazione aperta.
     pub tasto: Option<(u16, Led)>,
     pub situazione: Option<Condizione>,
+    /// La casa di cui si sta scegliendo il colore, per sigla.
+    pub casa: Option<&'static str>,
     /// Il numero di LED che si sta provando su un VKB.
     led_a_mano: u8,
     /// Il LED di cui si sta scegliendo il colore, None = tutti insieme.
@@ -131,6 +135,7 @@ impl Finestra {
             ricerca: None,
             tasto: None,
             situazione: None,
+            casa: None,
             led_a_mano: 1,
             led_personale: None,
             pennello: [0, 0, 255],
@@ -171,6 +176,8 @@ pub fn apri(
             .with_icon(stile::icona()),
         ..Default::default()
     };
+    #[cfg(debug_assertions)]
+    let opzioni = foto::fuori_dallo_schermo(opzioni);
     let prima = config.clone();
     let novita = benvenuto(&mut config);
     eframe::run_native(
@@ -198,6 +205,8 @@ impl eframe::App for Finestra {
     /// Gira anche a finestra nascosta, quando `ui` è ferma.
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         area::nascondi_all_avvio();
+        #[cfg(debug_assertions)]
+        foto::scatta(ctx, self.inizio.elapsed());
         if area::spiegata() && !self.config.area_spiegata {
             self.config.area_spiegata = true;
             self.da_salvare = Some(Instant::now());
@@ -262,6 +271,7 @@ impl Finestra {
                     Pagina::Colori => self.colori(ui, v),
                     Pagina::Dispositivi => pezzi::pagina(ui, "dispositivi", |ui| self.dispositivi(ui, v)),
                     Pagina::Striscia => pezzi::pagina(ui, "altre-luci", |ui| self.altre_luci(ui, v)),
+                    Pagina::Navi => pezzi::pagina(ui, "navi", |ui| self.navi(ui, v)),
                     Pagina::Dati => pezzi::pagina(ui, "dati", |ui| self.dati(ui, v)),
                     Pagina::Impostazioni => pezzi::pagina(ui, "impostazioni", |ui| self.impostazioni(ui, v)),
                 }
@@ -344,6 +354,39 @@ impl Finestra {
         } else {
             self.annulla = Some(a);
         }
+    }
+}
+
+/// Per l'anteprima: con STICKPULSE_FOTO=file.png la finestra si apre fuori dallo schermo, si fotografa e si chiude.
+#[cfg(debug_assertions)]
+mod foto {
+    use super::*;
+
+    fn file() -> Option<std::ffi::OsString> {
+        std::env::var_os("STICKPULSE_FOTO")
+    }
+
+    pub fn fuori_dallo_schermo(mut o: eframe::NativeOptions) -> eframe::NativeOptions {
+        if file().is_some() {
+            let alta = std::env::var("STICKPULSE_ALTA").ok().and_then(|a| a.parse().ok()).unwrap_or(800.0);
+            o.viewport = o.viewport.with_position([-9000.0, 0.0]).with_active(false).with_taskbar(false).with_inner_size([1160.0, alta]);
+        }
+        o
+    }
+
+    pub fn scatta(ctx: &egui::Context, da: Duration) {
+        let Some(file) = file() else { return };
+        ctx.request_repaint_after(Duration::from_millis(100));
+        if da < Duration::from_secs(1) {
+            return;
+        }
+        ctx.request_screenshot(move |f| {
+            use eframe::icon_data::IconDataExt;
+            let rgba = f.pixels().iter().flat_map(|c| c.to_array()).collect();
+            let foto = egui::IconData { rgba, width: f.resolution()[0] as u32, height: f.resolution()[1] as u32 };
+            std::fs::write(file, foto.to_png_bytes().expect("png")).expect("foto");
+            std::process::exit(0);
+        });
     }
 }
 

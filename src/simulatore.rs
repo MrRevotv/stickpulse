@@ -2,6 +2,7 @@
 //! Ascolta su una porta sua (config::SIMULATORE), così altri programmi che leggono il gioco non lo vedono.
 //! È lo stesso exe, aperto con --simulatore.
 use crate::{
+    case::CASE,
     config::{self, Condizione, Condizione::*, SIMULATORE, Sistema},
     regole, sc,
     stile::{self, GIALLO, ROSSO, VERDE},
@@ -332,6 +333,8 @@ const SISTEMI: [(Sistema, &str, Condizione, Condizione); 7] = [
 #[derive(Default)]
 struct Mondo {
     scena: Scena,
+    /// La sigla della casa che ha fatto la nave, vuota = nessuna.
+    casa: &'static str,
     /// Ultimo frame mandato a qualcuno.
     mandato: Option<Instant>,
     errore: Option<String>,
@@ -355,6 +358,9 @@ impl server::GameTelemetryService for Servizio {
             m.mandato = Some(ora);
             sequence += 1;
             let mut f = m.scena.frame(ora);
+            if let Some(n) = f.vehicle.as_mut().and_then(|v| v.state.as_mut()).filter(|_| !m.casa.is_empty()) {
+                n.class_name = format!("{}_Simulatore", m.casa);
+            }
             f.header = Some(sc::FrameHeader { sequence, game_time_unix_ms: 0 });
             Ok(f)
         });
@@ -412,6 +418,7 @@ impl eframe::App for Finestra {
                     ui.spacing_mut().item_spacing.y = 12.0;
                     stile::scheda(ui, |ui| self.combattimento(ui, &mut m.scena));
                     stile::scheda(ui, |ui| self.situazioni(ui, &mut m.scena));
+                    stile::scheda(ui, |ui| casa(ui, &mut m.casa));
                     stile::scheda(ui, |ui| Self::a_mano(ui, &mut m.scena));
                 });
             });
@@ -573,6 +580,20 @@ impl Finestra {
             });
         });
     }
+}
+
+/// Chi ha costruito la nave in cui si è seduti.
+fn casa(ui: &mut Ui, scelta: &mut &'static str) {
+    ui.label(stile::titolo("Di chi è la nave", 20.0));
+    ui.label(stile::tenue("Per provare la pagina Navi. Premi di nuovo la stessa per una nave senza casa."));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        for c in &CASE {
+            if situazione(ui, c.nome, *scelta == c.sigla).clicked() {
+                *scelta = if *scelta == c.sigla { "" } else { c.sigla };
+            }
+        }
+    });
 }
 
 /// Uno spazio di larghezza fissa, col contenuto a sinistra.

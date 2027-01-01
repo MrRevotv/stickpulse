@@ -1,5 +1,5 @@
 //! Le impostazioni dell'utente, salvate in %APPDATA%\StickPulse\config.json.
-use crate::{openrgb::Periferica, reazioni::{Eccezione, Luce, Reazione}, vkb};
+use crate::{case::Navi, openrgb::Periferica, reazioni::{Eccezione, Luce, Reazione}, vkb};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use std::{fs, io, io::Write, path::{Path, PathBuf}, time::Duration};
 
@@ -530,6 +530,7 @@ pub struct Config {
     pub striscia: Striscia,
     pub openrgb: OpenRgb,
     pub hue: Hue,
+    pub navi: Navi,
     pub indirizzo: String,
     /// Vuota = la cerca da solo.
     pub cartella_gioco: String,
@@ -563,6 +564,7 @@ impl Default for Config {
             striscia: Striscia::default(),
             openrgb: OpenRgb::default(),
             hue: Hue::default(),
+            navi: Navi::default(),
             indirizzo: "127.0.0.1:2942".into(),
             cartella_gioco: String::new(),
             aggiorna_da_solo: true,
@@ -745,6 +747,7 @@ impl Config {
         colori.extend([&mut self.riposo_vkb, &mut self.striscia.riposo]);
         colori.extend(&mut self.standard);
         colori.extend(&mut self.hue.riposo);
+        colori.extend(self.navi.colori.iter_mut().map(|c| &mut c.1));
         colori.extend(self.personali.iter_mut().flat_map(|p| &mut p.colori).map(|c| &mut c.1));
         colori.extend(self.reazioni.iter_mut().flat_map(|r| &mut r.eccezioni).filter_map(|e| match &mut e.1 {
             Eccezione::Colore(c) => Some(c),

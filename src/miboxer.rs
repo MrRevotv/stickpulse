@@ -277,7 +277,7 @@ fn accendi() -> Value {
 fn voluto(condiviso: &Condiviso) -> Option<[f32; 3]> {
     let s = condiviso.lock().unwrap();
     let c = &s.config.striscia;
-    (c.usa(Controller::Miboxer) && !s.esci).then(|| striscia::rgb(c, s.evento_per(&Luce::Strip).unwrap_or(c.riposo)))
+    (c.usa(Controller::Miboxer) && !s.esci).then(|| striscia::rgb(c, s.colore_per(&Luce::Strip).unwrap_or(c.riposo)))
 }
 
 /// Mostra i colori finché serve o finché il controller risponde. `prima` è lo stato da rimettere alla fine.

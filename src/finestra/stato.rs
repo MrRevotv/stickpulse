@@ -77,6 +77,16 @@ impl Vista {
         self.evento_a(c, luce, self.passo)
     }
 
+    /// Il colore della nave, se questa luce lo prende.
+    fn della_nave(&self, c: &Config, luce: &Luce) -> Option<Colore> {
+        c.colore_nave(luce, self.in_gioco().filter(|_| !self.pausa))
+    }
+
+    /// Quello che decide il gioco: la situazione o, se non succede niente, la nave.
+    pub fn colore_per(&self, c: &Config, luce: &Luce) -> Option<Colore> {
+        self.evento_per(c, luce).or_else(|| self.della_nave(c, luce))
+    }
+
     fn evento_a(&self, c: &Config, luce: &Luce, passo: usize) -> Option<Colore> {
         let regola = self.regola(c).filter(|_| !self.pausa)?;
         c.reagisci(luce, regola, passo, self.prova_grezza)
@@ -160,10 +170,10 @@ pub fn luce(c: &Config, v: &Vista, j: &Joystick) -> Option<Color32> {
     let evento = v.evento_per(c, &mia);
     match j.tipo {
         Tipo::Virpil if v.trova.is_some() => Some(Color32::WHITE),
-        Tipo::Virpil => evento.or_else(|| c.led.iter().find_map(|l| c.a_riposo(j.pid, *l))).map(schermo),
+        Tipo::Virpil => v.colore_per(c, &mia).or_else(|| c.led.iter().find_map(|l| c.a_riposo(j.pid, *l))).map(schermo),
         Tipo::Vkb => {
             let riposo = || c.luci_vkb(j.pid).iter().find_map(|n| c.a_riposo(j.pid, (Scheda::OnBoard, *n)));
-            Some(schermo(evento.or_else(riposo).unwrap_or(c.riposo_vkb)))
+            Some(schermo(v.colore_per(c, &mia).or_else(riposo).unwrap_or(c.riposo_vkb)))
         }
         Tipo::Ursa => {
             let forza = |c: Colore| c.0.max(c.1).max(c.2).min(3) as f32 / 3.0;
@@ -189,7 +199,7 @@ pub fn luce(c: &Config, v: &Vista, j: &Joystick) -> Option<Color32> {
 /// Il colore della strip, None = spenta o non collegata.
 pub fn luce_strip(c: &Config, v: &Vista) -> Option<Color32> {
     let accesa = c.striscia.attiva && !v.pausa && v.strip_collegata(c);
-    accesa.then(|| schermo(v.evento_per(c, &Luce::Strip).unwrap_or(c.striscia.riposo)))
+    accesa.then(|| schermo(v.colore_per(c, &Luce::Strip).unwrap_or(c.striscia.riposo)))
 }
 
 /// Il colore di una luce qualsiasi, None = non lo decide StickPulse.
@@ -201,7 +211,7 @@ pub fn luce_di(c: &Config, v: &Vista, quale: &Luce) -> Option<Color32> {
         // Con un colore per LED non ce n'è uno solo da mostrare.
         Luce::Pc(nome) => c.standard.filter(|_| c.openrgb.personale(nome).is_none()),
     };
-    v.evento_per(c, quale).or(riposo).filter(|_| !v.pausa).map(schermo)
+    v.colore_per(c, quale).or(riposo).filter(|_| !v.pausa).map(schermo)
 }
 
 /// Che cosa mostra un dispositivo, in parole.
@@ -230,6 +240,9 @@ pub fn mostra(c: &Config, v: &Vista, j: &Joystick) -> String {
         && let Some(r) = v.regola(c)
     {
         return r.quando.nome().into();
+    }
+    if j.tipo != Tipo::Ursa && v.della_nave(c, &Luce::Joystick(j.pid)).is_some() {
+        return "Colore della nave".into();
     }
     match j.tipo {
         Tipo::Virpil | Tipo::Vkb if c.personale(j.pid).is_some_and(|p| !p.colori.is_empty()) => "I tuoi colori".into(),

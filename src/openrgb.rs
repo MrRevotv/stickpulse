@@ -400,7 +400,7 @@ fn voluti(condiviso: &Condiviso, elenco: &[Descritta]) -> (bool, Vec<Option<Vec<
         }
         let luminosita = c.luminosita(&d.periferica.nome);
         let uguali = |c| vec![attenua(rgb(c), luminosita); d.colori.len()];
-        if let Some(e) = s.evento_per(&Luce::Pc(d.periferica.nome.clone())) {
+        if let Some(e) = s.colore_per(&Luce::Pc(d.periferica.nome.clone())) {
             return Some(uguali(e));
         }
         let Some(p) = c.personale(&d.periferica.nome) else { return s.config.standard.map(uguali) };

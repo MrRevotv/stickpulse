@@ -68,6 +68,15 @@ Chiudendo la finestra con la X, StickPulse resta acceso tra le icone vicino all'
 In **Impostazioni** puoi far partire StickPulse con Windows, già nascosto vicino all'orologio, e decidere se deve aggiornarsi da solo. Le
 versioni nuove si scaricano mentre lo usi e partono al riavvio successivo.
 
+## Il colore della tua nave
+
+Nella pagina **Navi** accendi **Usa il colore della nave**: quando ti siedi in una nave o in un veicolo terrestre le luci che scegli prendono il colore della
+casa che l'ha costruita, e quando ti alzi tornano com'erano. Le situazioni di **Colori** vengono prima.
+
+Ogni casa ha già un colore e puoi cambiarlo. Quelli di partenza si basano sugli schermi di bordo di ogni casa, raccolti dal progetto
+[StarMFD](https://github.com/pand0r/StarMFD), resi più vivi per i LED; per Vanduul e Grey's Market li abbiamo scelti noi. Gli Ursa
+Minor non ci sono, perché la loro luce è solo bianca, e i pannelli nemmeno.
+
 ## Strip LED con MiBoxer
 
 Per strip analogiche, cioè non indirizzabili. Provato con il WL5.

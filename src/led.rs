@@ -238,7 +238,7 @@ fn decidi(s: &mut Stato, corso: &mut Corso, ora: Instant) -> Option<Luci> {
 
 /// I LED di un VIRPIL: il gioco, se lo segue, altrimenti i colori dell'utente. Quelli senza colore restano del profilo.
 fn luci_virpil(s: &Stato, pid: u16) -> Luci {
-    let evento = s.evento_per(&Luce::Joystick(pid));
+    let evento = s.colore_per(&Luce::Joystick(pid));
     s.config.led.iter().filter_map(|l| Some((*l, evento.or(s.config.a_riposo(pid, *l))?))).collect()
 }
 
@@ -358,7 +358,7 @@ fn lavora(condiviso: &Condiviso) {
             let (usa, luci_vkb, luci, ursa) = {
                 let s = condiviso.lock().unwrap();
                 let trova = s.trova_tasto.and_then(|(pid, led, _)| Some((led, *pannelli.get(&pid).filter(|_| pid == a.pid)?.get(&led)?)));
-                let vkb = a.vkb.is_some().then(|| luci_vkb(&s.config, a.pid, s.evento_per(&Luce::Joystick(a.pid)), trova));
+                let vkb = a.vkb.is_some().then(|| luci_vkb(&s.config, a.pid, s.colore_per(&Luce::Joystick(a.pid)), trova));
                 let luci = ricerca.clone().unwrap_or_else(|| luci_virpil(&s, a.pid));
                 // Mentre si cerca un LED non vibrano.
                 let ursa = if ricerca.is_some() { ferma } else { corso.ursa(&s.config, a.pid, s.grezza(), ora) };
@@ -691,6 +691,33 @@ mod prove {
         s.prova_grezza = true;
         decidi(&mut s, &mut corso, ms(900));
         assert_eq!((s.evento_per(&luce), s.prova_grezza, s.passo), (None, false, 0));
+    }
+
+    /// Il colore della nave viene dopo le situazioni e prima dei colori a riposo.
+    #[test]
+    fn la_nave_colora_quando_non_succede_niente() {
+        let condiviso = Stato::nuovo(Config::default());
+        let mut s = condiviso.lock().unwrap();
+        let (uno, due) = ((Scheda::Add, 1), (Scheda::OnBoard, 1));
+        let (rosso, verde, arancio) = (Colore(3, 0, 0), Colore(0, 3, 0), Colore(3, 1, 0));
+        s.config.personale_mut(7).colora(uno, Some(verde));
+        s.config.navi.attivo = true;
+        let nave = crate::sc::VehicleState { class_name: "DRAK_Cutlass_Black".into(), ..Default::default() };
+        s.frame = Some(crate::sc::TelemetryStreamResponse { vehicle: Some(crate::sc::VehicleFrame { state: Some(nave) }), ..Default::default() });
+        assert_eq!(luci_virpil(&s, 7), Luci::from([(uno, arancio), (due, arancio)]));
+        // Anche chi non segue le situazioni, se l'utente l'ha scelto per la nave.
+        s.config.imposta_reazione(Reazione { segue: false, ..Reazione::di_partenza(Luce::Strip) });
+        assert_eq!(s.colore_per(&Luce::Strip), Some(arancio));
+        s.fingi(Some(rosso));
+        assert_eq!((luci_virpil(&s, 7)[&uno], s.colore_per(&Luce::Strip)), (rosso, Some(arancio)));
+        s.fingi(None);
+        s.config.navi.scegli(&Luce::Joystick(7), false);
+        assert_eq!(luci_virpil(&s, 7), Luci::from([(uno, verde)]));
+        // In piedi, o in pausa, tornano tutte com'erano.
+        s.pausa = true;
+        assert_eq!(s.colore_per(&Luce::Hue), None);
+        (s.pausa, s.frame) = (false, None);
+        assert_eq!(s.colore_per(&Luce::Hue), None);
     }
 
     /// Ogni LED ha il suo colore quando è tranquillo, e chi non segue il gioco li tiene sempre.

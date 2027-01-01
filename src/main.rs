@@ -6,6 +6,7 @@ mod anteprima;
 mod area;
 mod arresto;
 mod avvio;
+mod case;
 mod config;
 mod disegni;
 mod finestra;
@@ -134,6 +135,12 @@ impl Stato {
             None => self.config.regole.iter().find(|r| Some(r.quando) == self.attiva)?,
         };
         self.config.reagisci(luce, regola, self.passo, self.grezza())
+    }
+
+    /// Lo stesso, o il colore della nave quando non succede niente.
+    fn colore_per(&self, luce: &Luce) -> Option<Colore> {
+        let nave = || self.config.colore_nave(luce, self.frame.as_ref().filter(|_| !self.pausa));
+        self.evento_per(luce).or_else(nave)
     }
 
     /// Se si sta provando una luce in sé.

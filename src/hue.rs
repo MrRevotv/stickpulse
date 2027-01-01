@@ -365,7 +365,7 @@ fn voluto(condiviso: &Condiviso) -> Voluto {
         pausa: s.pausa,
         aree: c.aree.clone(),
         luminosita: c.luminosita,
-        colore: s.evento_per(&reazioni::Luce::Hue).or(c.riposo).filter(|_| attivo && !s.pausa),
+        colore: s.colore_per(&reazioni::Luce::Hue).or(c.riposo).filter(|_| attivo && !s.pausa),
     }
 }
 

@@ -131,7 +131,7 @@ fn tutte_le_pagine_si_disegnano() {
         Tipo::Logitech(Logitech::Switch),
         Tipo::Logitech(Logitech::Multi),
     ];
-    let pagine = [Pagina::Inizio, Pagina::Colori, Pagina::Dispositivi, Pagina::Striscia, Pagina::Dati, Pagina::Impostazioni];
+    let pagine = [Pagina::Inizio, Pagina::Colori, Pagina::Dispositivi, Pagina::Striscia, Pagina::Navi, Pagina::Dati, Pagina::Impostazioni];
     for joystick in tipi.map(|t| vec![dispositivo(1, t)]).into_iter().chain([vec![], tipi.map(|t| dispositivo(1, t)).to_vec()]) {
         collega(&f, &joystick);
         for (frame, pausa, controller, ricerca) in [
@@ -506,6 +506,26 @@ fn un_eccezione_si_mette_e_si_toglie() {
         assert_eq!(f.config.reazione(&Luce::Strip).eccezione(r.quando), atteso);
         assert_eq!(f.config.reazione(&Luce::Joystick(1)).eccezione(r.quando), None);
     }
+}
+
+#[test]
+fn le_luci_della_nave_sono_quelle_a_colori() {
+    let (_, mut f) = con_tante_luci();
+    let v = vista(&f);
+    let quali: Vec<_> = super::navi::colorabili(&f.config, &v).into_iter().map(|l| l.0).collect();
+    assert_eq!(quali, [Luce::Joystick(1), Luce::Strip, pc("Tastiera"), Luce::Hue]);
+    let nave = crate::sc::VehicleState { class_name: "AEGS_Gladius".into(), ..Default::default() };
+    {
+        let mut s = f.condiviso.lock().unwrap();
+        s.gioco = Gioco::Collegato;
+        s.frame = Some(crate::sc::TelemetryStreamResponse { vehicle: Some(crate::sc::VehicleFrame { state: Some(nave) }), ..Default::default() });
+    }
+    f.config.navi.attivo = true;
+    let (v, stick) = (vista(&f), dispositivo(1, Tipo::Virpil));
+    assert_eq!((luce(&f.config, &v, &stick), mostra(&f.config, &v, &stick)), (Some(schermo(Colore(0, 3, 3))), "Colore della nave".into()));
+    assert!(mostra(&f.config, &v, &dispositivo(2, Tipo::Ursa)).starts_with("Luce al"));
+    f.config.navi.scegli(&Luce::Joystick(1), false);
+    assert_eq!(luce(&f.config, &v, &stick), None);
 }
 
 #[test]

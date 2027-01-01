@@ -162,7 +162,7 @@ fn colore(s: &Striscia, c: Colore) -> [u8; 3] {
 
 fn adesso(s: &Stato) -> (u16, [u8; 3]) {
     let c = &s.config.striscia;
-    let voluto = if s.esci { SPENTO } else { s.evento_per(&Luce::Strip).unwrap_or(c.riposo) };
+    let voluto = if s.esci { SPENTO } else { s.colore_per(&Luce::Strip).unwrap_or(c.riposo) };
     (c.quanti.min(MASSIMO), colore(c, voluto))
 }
 

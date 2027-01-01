@@ -1,6 +1,7 @@
 //! Solo per lo sviluppo: la finestra con dispositivi e dati finti, senza toccare USB, gioco, rete o registro.
 //! `cargo run -- --anteprima dispositivi`: il nome è quello della pagina, poi gli stati che interessano,
 //! per esempio `inizio-vuoto`, `colori-aggiungi`, `colori-luci-openrgb-hue-diverse`, `colori-scudi-diverse-aperti`, `dispositivi-vkb`, `strip-esp32-pausa` (tutti in fondo a questo file). Le impostazioni finiscono in %APPDATA%: usarne uno finto.
+//! Con STICKPULSE_FOTO=file.png (e STICKPULSE_ALTA=altezza) si fotografa da nascosta e si chiude, senza disturbare.
 use crate::{
     Gioco, Joystick, Stato, Tipo,
     aggiornamento::Fase,
@@ -76,6 +77,7 @@ pub fn apri(pagina: &str) -> eframe::Result {
             (r.alterna, r.altri) = (Colore(3, 0, 0), vec![Colore(0, 0, 3), Colore(3, 3, 3)]);
         });
     }
+    config.navi.attivo = !ha("spento");
     config.hue.attivo = ha("hue");
     config.hue.aree = vec!["1".into()];
     let condiviso = Stato::nuovo(config.clone());
@@ -183,6 +185,7 @@ fn prepara(f: &mut Finestra, nome: &str) {
         "colori" => Pagina::Colori,
         "dispositivi" => Pagina::Dispositivi,
         "strip" => Pagina::Striscia,
+        "navi" => Pagina::Navi,
         "dati" => Pagina::Dati,
         "impostazioni" => Pagina::Impostazioni,
         _ => Pagina::Inizio,
@@ -194,6 +197,9 @@ fn prepara(f: &mut Finestra, nome: &str) {
         f.altra_luce = AltraLuce::Hue;
     }
     (f.per_luci, f.diversi) = (ha("luci"), ha("aperti"));
+    if ha("casa") {
+        f.casa = Some("DRAK");
+    }
     if ha("standard") {
         f.scelta = None;
     }
