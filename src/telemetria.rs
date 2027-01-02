@@ -1,5 +1,5 @@
 //! Si collega alla telemetria ufficiale di Star Citizen. Legge soltanto: non manda mai comandi al gioco.
-use crate::{Condiviso, Gioco, config::SIMULATORE, regole::Motore, sc};
+use crate::{Condiviso, Gioco, config::SIMULATORE, gioco::Versioni, regole::Motore, sc};
 use sc::game_telemetry_service_client::GameTelemetryServiceClient as Client;
 use std::{
     fs,
@@ -15,9 +15,9 @@ pub fn avvia(condiviso: Condiviso) {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build();
         match rt {
             Ok(rt) => rt.block_on(async {
-                let mut radice = None;
+                let mut versioni = Versioni::default();
                 loop {
-                    let gioco = collega(&condiviso, &mut radice).await;
+                    let gioco = collega(&condiviso, &mut versioni).await;
                     {
                         let mut s = condiviso.lock().unwrap();
                         s.frame = None;
@@ -33,7 +33,7 @@ pub fn avvia(condiviso: Condiviso) {
 }
 
 /// Resta qui finché arrivano dati; poi dice perché si è fermata.
-async fn collega(condiviso: &Condiviso, radice: &mut Option<PathBuf>) -> Gioco {
+async fn collega(condiviso: &Condiviso, versioni: &mut Versioni) -> Gioco {
     let (indirizzo, scelta) = {
         let s = condiviso.lock().unwrap();
         (s.config.indirizzo.clone(), s.config.cartella_gioco.clone())
@@ -50,17 +50,11 @@ async fn collega(condiviso: &Condiviso, radice: &mut Option<PathBuf>) -> Gioco {
         };
     };
 
-    // Quella scelta non si ricorda qui: se l'utente la cancella si torna a cercarla da soli.
-    let cartella = if !scelta.trim().is_empty() {
-        PathBuf::from(scelta.trim())
-    } else {
-        if radice.as_ref().is_none_or(|r| !r.is_dir()) {
-            *radice = trova_gioco();
-        }
-        let Some(trovata) = radice.clone() else { return Gioco::SenzaCartella };
-        trovata
-    };
-    let passphrase = passphrase(&cartella);
+    let versioni = versioni.guarda(&scelta);
+    if versioni.is_empty() {
+        return Gioco::SenzaCartella;
+    }
+    let passphrase = passphrase(versioni);
     if passphrase.is_empty() {
         return Gioco::SenzaPassphrase;
     }
@@ -96,22 +90,14 @@ async fn ascolta(condiviso: &Condiviso, canale: Channel, passphrase: Vec<String>
     Gioco::PassphraseSbagliata
 }
 
-fn trova_gioco() -> Option<PathBuf> {
-    ('C'..='Z')
-        .flat_map(|d| {
-            ["Program Files\\Roberts Space Industries", "Roberts Space Industries", "Games", ""]
-                .map(|c| PathBuf::from(format!("{d}:\\")).join(c).join("StarCitizen"))
-        })
-        .find(|p| p.is_dir())
-}
-
 fn dentro(p: &Path) -> impl Iterator<Item = PathBuf> {
     fs::read_dir(p).into_iter().flatten().flatten().map(|v| v.path())
 }
 
 /// Le passphrase salvate dal gioco (LIVE, PTU…), dal profilo toccato per ultimo.
-fn passphrase(radice: &Path) -> Vec<String> {
-    let mut trovate: Vec<(SystemTime, String)> = dentro(radice)
+fn passphrase(versioni: &[PathBuf]) -> Vec<String> {
+    let mut trovate: Vec<(SystemTime, String)> = versioni
+        .iter()
         .flat_map(|versione| dentro(&versione.join("user").join("client")).collect::<Vec<_>>())
         .filter_map(|profilo| {
             let file = profilo.join("Profiles").join("default").join("attributes.xml");

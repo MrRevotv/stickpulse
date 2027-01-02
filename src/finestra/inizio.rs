@@ -36,6 +36,7 @@ impl Finestra {
             Azione::Vai(p) => self.pagina = p,
             Azione::Luci(l) => (self.pagina, self.altra_luce) = (Pagina::Striscia, l),
             Azione::Apri(pid) => (self.pagina, self.aperto, self.in_vista) = (Pagina::Dispositivi, Some(pid), true),
+            Azione::Accendi => self.config.accendi_telemetria = true,
             Azione::CercaLed => (self.pagina, self.ricerca, self.in_vista) = (Pagina::Dispositivi, Some(0), true),
         }
     }

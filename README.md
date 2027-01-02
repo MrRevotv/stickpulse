@@ -40,7 +40,9 @@ La pagina **Inizio** ti accompagna in questi tre passi e poi mostra che cosa sta
 1. **Collega un dispositivo.** Joystick e pannelli vengono trovati da soli.
 2. **Scegli le luci** in **Dispositivi**. Con un joystick VIRPIL la ricerca fa lampeggiare i LED uno alla volta e tu dici quali
    vedi. Pannelli e VKB vanno prima accesi.
-3. **Attiva Game Telemetry in Star Citizen**: Opzioni, Comms, FOIP, VR & Head Tracking. Poi entra in gioco.
+3. **Accendi la telemetria del gioco.** Se è spenta premi **Accendila**: StickPulse aggiunge le due righe che servono al file
+   `user.cfg`. Poi riapri Star Citizen, attiva **Game Telemetry** in Opzioni, Comms, FOIP, VR & Head Tracking ed entra in gioco.
+   Non servono altri programmi.
 
 La pagina **Dati** mostra in diretta quello che arriva dal gioco.
 
@@ -164,7 +166,8 @@ non succede niente tornano com'erano, o prendono il colore scelto da te.
 
 | Problema | Che cosa fare |
 |---|---|
-| Resta in attesa di Star Citizen | Controlla che Game Telemetry sia attiva nelle opzioni del gioco, poi entra in partita: nei menu le luci non cambiano. |
+| Resta in attesa di Star Citizen | In **Impostazioni** accendi **Tieni accesa la telemetria del gioco**, poi chiudi e riapri Star Citizen. Controlla che Game Telemetry sia attiva nelle opzioni del gioco ed entra in partita: nei menu le luci non cambiano. |
+| Non riesce a cambiare `user.cfg` | Aggiungi a mano `grpc.client.server.enabled = 1` e `server.game.telemetry.enabled = 1`, una per riga, al file `user.cfg` nella cartella della versione che usi, per esempio `StarCitizen\LIVE`. |
 | Non trova la cartella del gioco | Indicala in **Impostazioni**. |
 | Il joystick è collegato ma non cambia colore | In **Dispositivi** controlla che sia acceso e che le sue luci siano scelte. Con un VIRPIL rifai la ricerca dei LED. |
 | Una situazione non cambia colore | In **Colori** controlla che ci sia e che non ce ne sia un'altra più in alto. |
@@ -198,7 +201,10 @@ uno il tuo riscontro è utile.
 
 ## Che cosa fa con i dati
 
-- Legge la telemetria ufficiale del gioco, solo da questo PC. Non manda mai comandi al gioco e non ne modifica i file.
+- Legge la telemetria ufficiale del gioco, solo da questo PC. Non manda mai comandi al gioco.
+- L'unico file del gioco che può cambiare è `user.cfg`, e solo se premi **Accendila** o lo scegli in **Impostazioni**: aggiunge le
+  righe della telemetria che mancano, lascia com'è tutto il resto e tiene una copia in `user.cfg.prima-di-stickpulse`. Spegnendo
+  l'opzione le toglie.
 - Legge la passphrase della telemetria dal profilo del gioco e la usa solo per collegarsi al gioco stesso.
 - I dati di gioco non escono dal PC. Su Internet contatta solo GitHub, per gli aggiornamenti, e Codeberg, se chiedi di scaricare OpenRGB.
 - All'ESP32, al MiBoxer o al bridge Hue, nella rete di casa, arrivano solo i colori. OpenRGB li riceve su questo PC.
@@ -207,8 +213,8 @@ uno il tuo riscontro è utile.
   `%APPDATA%\StickPulse\miboxer.json`: per leggerla lo script contatta Tuya una volta, StickPulse mai.
 - La password del Wi-Fi per l'ESP32 passa dal cavo USB e resta nella scheda: StickPulse non la salva.
 - OpenRGB sta in `%APPDATA%\StickPulse\openrgb`.
-- Le impostazioni stanno in `%APPDATA%\StickPulse\config.json`. Per cancellare tutto spegni **Avvia con Windows**, poi elimina
-  quella cartella e l'exe.
+- Le impostazioni stanno in `%APPDATA%\StickPulse\config.json`. Per cancellare tutto spegni **Avvia con Windows** e
+  **Tieni accesa la telemetria del gioco**, poi elimina quella cartella e l'exe.
 
 ## Per chi sviluppa
 
@@ -236,6 +242,7 @@ L'anteprima salva le impostazioni come il programma vero: prima di aprirla punta
 | `src/openrgb.rs`, `src/hue.rs` | periferiche attraverso OpenRGB, luci Philips Hue |
 | `src/openrgb/programma.rs` | scarica OpenRGB, lo accende di nascosto e lo chiude |
 | `src/telemetria.rs` | collegamento al gioco, lettura della passphrase |
+| `src/gioco.rs` | trova il gioco e accende la telemetria nello `user.cfg` |
 | `src/arresto.rs`, `src/avvio.rs` | spegnimento e avvio insieme a Windows |
 | `src/area.rs` | l'icona vicino all'orologio e che cosa fa la X |
 | `src/aggiornamento.rs` | aggiornamento dalle release di GitHub |

@@ -27,7 +27,11 @@ impl Finestra {
         scheda(ui, |ui| self.aggiornamenti(ui, v));
         scheda(ui, |ui| {
             ui.heading("Star Citizen");
-            ui.label("Il gioco viene trovato da solo: basta che sia attiva Game Telemetry (Opzioni, Comms, FOIP, VR & Head Tracking).");
+            ui.label("Il gioco viene trovato da solo. Serve la sua telemetria, e Game Telemetry attiva in Opzioni, Comms, FOIP, VR & Head Tracking.");
+            ui.add_space(4.0);
+            let spiega = "Aggiunge due righe al file user.cfg del gioco, se mancano, e le rimette quando spariscono. Spegnendola le toglie";
+            opzione(ui, &mut self.config.accendi_telemetria, "Tieni accesa la telemetria del gioco", spiega);
+            self.telemetria(ui, v);
             ui.add_space(4.0);
             ui.label("Cartella StarCitizen");
             let campo = TextEdit::singleline(&mut self.config.cartella_gioco).hint_text("Trovata da sola");
@@ -68,6 +72,20 @@ impl Finestra {
                 "Progetto gratuito, indipendente e non ufficiale: non è approvato né supportato da Roberts Space Industries, Cloud Imperium Games, VIRPIL Controls, WINWING, VKB, Logitech, Philips Hue o OpenRGB.",
             ));
         });
+    }
+
+    fn telemetria(&self, ui: &mut Ui, v: &Vista) {
+        let t = &v.telemetria;
+        let (colore, testo) = if t.versioni.is_empty() {
+            (GIALLO, "Non trovo Star Citizen: indica qui sotto la sua cartella".into())
+        } else if let Some(e) = t.errore.as_ref().filter(|_| !t.spente.is_empty()) {
+            (ROSSO, format!("Non riesco a cambiare {e}"))
+        } else if t.spente.is_empty() {
+            (VERDE, format!("Accesa in {}", t.versioni.join(", ")))
+        } else {
+            (GIALLO, format!("Spenta in {}", t.spente.join(", ")))
+        };
+        stato(ui, colore, &testo);
     }
 
     fn aggiornamenti(&mut self, ui: &mut Ui, v: &Vista) {

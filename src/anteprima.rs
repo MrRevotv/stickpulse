@@ -160,6 +160,11 @@ fn stati(condiviso: &crate::Condiviso, ha: &impl Fn(&str) -> bool) {
         let aree = [("1", "Studio"), ("2", "Salotto"), ("3", "Camera")].map(|(id, nome)| hue::Area { id: id.into(), nome: nome.into() });
         s.hue = hue::Collegamento { dove: Some("192.168.1.20".into()), associato: true, aree: aree.to_vec(), ..Default::default() };
     }
+    s.telemetria.versioni = vec!["LIVE".into(), "PTU".into()];
+    if ha("spentissima") {
+        s.telemetria.spente = s.telemetria.versioni.clone();
+    }
+    s.telemetria.da_riaprire = ha("riapri");
     if ha("errori") {
         s.gioco = Gioco::SenzaPassphrase;
         s.errore_led = Some("VPC Control Panel #1: hid_send_feature_report: (0x0000001F) Un dispositivo collegato al sistema non funziona.".into());

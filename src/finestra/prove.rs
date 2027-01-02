@@ -285,6 +285,34 @@ fn i_primi_passi_dicono_che_cosa_manca() {
 }
 
 #[test]
+fn la_telemetria_spenta_si_accende_con_un_bottone() {
+    let (_, mut f) = finestra();
+    let bottone = |f: &Finestra| passi(&f.config, &vista(f))[2].bottone.map(|b| b.1);
+    let quanti = |f: &Finestra| problemi(&f.config, &vista(f)).len();
+    let telemetria = |f: &Finestra, cambia: fn(&mut crate::gioco::Telemetria)| cambia(&mut f.condiviso.lock().unwrap().telemetria);
+    assert_eq!(bottone(&f), Some(Azione::Vai(Pagina::Impostazioni)));
+    telemetria(&f, |t| t.versioni = vec!["LIVE".into()]);
+    assert_eq!(bottone(&f), None);
+    telemetria(&f, |t| t.spente = vec!["LIVE".into()]);
+    assert_eq!(bottone(&f), Some(Azione::Accendi));
+    // Chi ha già giocato lo vede solo se il gioco è aperto e non si collega.
+    f.config.gioco_visto = true;
+    assert_eq!((bottone(&f), quanti(&f)), (None, 0));
+    telemetria(&f, |t| t.aperto = true);
+    assert_eq!(problemi(&f.config, &vista(&f))[0].bottone.map(|b| b.1), Some(Azione::Accendi));
+    f.condiviso.lock().unwrap().gioco = Gioco::Collegato;
+    assert_eq!(quanti(&f), 0);
+    f.condiviso.lock().unwrap().gioco = Gioco::Spento;
+    f.fai(Azione::Accendi);
+    assert!(f.config.accendi_telemetria);
+    telemetria(&f, |t| (t.spente, t.da_riaprire) = (vec![], true));
+    assert!(problemi(&f.config, &vista(&f))[0].testo.contains("Riapri"));
+    // Se non si può scrivere si dice quali righe aggiungere.
+    telemetria(&f, |t| (t.spente, t.errore) = (vec!["LIVE".into()], Some("sola lettura".into())));
+    assert!(problemi(&f.config, &vista(&f))[0].rimedio.contains("server.game.telemetry.enabled = 1"));
+}
+
+#[test]
 fn si_torna_indietro_solo_finche_non_cambia_altro() {
     let (ctx, mut f) = finestra();
     let v = vista(&f);

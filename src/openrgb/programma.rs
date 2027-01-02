@@ -1,6 +1,6 @@
 //! OpenRGB scaricato e tenuto acceso da StickPulse: senza finestra e senza icona, si chiude insieme a noi.
 //! Se ce n'è già uno aperto dall'utente si usa quello, e non lo si tocca.
-use crate::{Condiviso, aggiornamento, config::Config};
+use crate::{Condiviso, aggiornamento, config::Config, processi};
 use sha2::{Digest, Sha256};
 use std::{
     ffi::c_void,
@@ -13,9 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
+    Foundation::{CloseHandle, HANDLE},
     System::{
-        Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS},
         JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
             JobObjectExtendedLimitInformation, SetInformationJobObject,
@@ -204,22 +203,7 @@ fn visual_c() -> bool {
 
 /// Da chiamare solo quando il nostro è chiuso: due insieme si contenderebbero le periferiche.
 fn aperto_dall_utente() -> bool {
-    unsafe {
-        let foto = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if foto == INVALID_HANDLE_VALUE {
-            return false;
-        }
-        let mut p: PROCESSENTRY32W = std::mem::zeroed();
-        p.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        let (mut altro, mut trovato) = (Process32FirstW(foto, &mut p), false);
-        while altro != 0 && !trovato {
-            let lungo = p.szExeFile.iter().position(|c| *c == 0).unwrap_or(p.szExeFile.len());
-            trovato = String::from_utf16_lossy(&p.szExeFile[..lungo]).eq_ignore_ascii_case(EXE);
-            altro = Process32NextW(foto, &mut p);
-        }
-        CloseHandle(foto);
-        trovato
-    }
+    processi::aperto(EXE)
 }
 
 fn installa(cartella: &Path) -> Result<(), Fase> {

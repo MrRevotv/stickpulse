@@ -5,6 +5,7 @@ use crate::{
     aggiornamento::Fase,
     config::{Colore, Condizione, Config, Controller, Led, Regola, SPENTO, Scheda},
     disegni::Disegno,
+    gioco::{RIGHE, Telemetria},
     hue,
     logitech::Logitech,
     miboxer, openrgb,
@@ -24,6 +25,7 @@ pub struct Vista {
     /// A che punto è il lampeggio.
     pub passo: usize,
     pub gioco: Gioco,
+    pub telemetria: Telemetria,
     pub joystick: Vec<Joystick>,
     pub wifi: Linea,
     pub usb: Linea,
@@ -51,6 +53,7 @@ impl Vista {
             prova_grezza: s.prova.is_some() && s.prova_grezza,
             passo: s.passo,
             gioco: s.gioco.clone(),
+            telemetria: s.telemetria.clone(),
             joystick,
             wifi: s.collegamenti.wifi.clone(),
             usb: s.collegamenti.usb.clone(),
@@ -317,6 +320,8 @@ pub enum Azione {
     Luci(AltraLuce),
     Apri(u16),
     CercaLed,
+    /// La telemetria, nello user.cfg del gioco.
+    Accendi,
 }
 
 pub struct Passo {
@@ -370,12 +375,17 @@ pub fn passi(c: &Config, v: &Vista) -> [Passo; 3] {
         fatto(titolo, "Pronte".into())
     };
 
-    let titolo = "Attiva Game Telemetry nel gioco";
-    let gioco = match problema_gioco(&v.gioco) {
+    let titolo = "Accendi la telemetria del gioco";
+    let gioco = match problema_gioco(&v.gioco).or_else(|| problema_telemetria(c, v)) {
         // Se una volta ha funzionato è un problema di adesso, non un passo da rifare.
         Some(p) if !c.gioco_visto => Passo { fatto: false, titolo, spiega: p.rimedio, bottone: p.bottone },
         _ if c.gioco_visto || v.gioco == Gioco::Collegato => fatto(titolo, "Star Citizen si collega da solo".into()),
-        _ => manca(titolo, "In Star Citizen: Opzioni, Comms, FOIP, VR & Head Tracking. Poi entra in gioco.", None),
+        _ if v.telemetria.versioni.is_empty() => manca(
+            titolo,
+            "Non trovo Star Citizen su questo PC: indica dov'è la cartella StarCitizen.",
+            Some(("Indica la cartella", Azione::Vai(Pagina::Impostazioni))),
+        ),
+        _ => manca(titolo, "Apri Star Citizen e attiva Game Telemetry in Opzioni, Comms, FOIP, VR & Head Tracking. Poi entra in gioco.", None),
     };
     [dispositivo, luci, gioco]
 }
@@ -414,13 +424,45 @@ fn problema_gioco(g: &Gioco) -> Option<Problema> {
     }
 }
 
+/// Perché il gioco non può mandare dati, prima ancora di collegarsi.
+fn problema_telemetria(c: &Config, v: &Vista) -> Option<Problema> {
+    let t = &v.telemetria;
+    if v.gioco != Gioco::Spento {
+        return None;
+    }
+    if let Some(e) = t.errore.as_ref().filter(|_| c.accendi_telemetria && t.spenta()) {
+        return Some(Problema {
+            testo: "Non riesco ad accendere la telemetria del gioco".into(),
+            rimedio: format!("Aggiungi a mano queste due righe al file user.cfg, nella cartella del gioco: {} = 1 e {} = 1", RIGHE[0], RIGHE[1]),
+            dettaglio: Some(e.clone()),
+            bottone: None,
+        });
+    }
+    if t.da_riaprire {
+        return Some(Problema {
+            testo: "Riapri Star Citizen".into(),
+            rimedio: "La telemetria è accesa, ma il gioco se ne accorge solo quando parte: chiudilo e riaprilo.".into(),
+            dettaglio: None,
+            bottone: None,
+        });
+    }
+    (!c.accendi_telemetria && t.spenta()).then(|| Problema {
+        testo: "La telemetria del gioco è spenta".into(),
+        rimedio: "Senza, Star Citizen non manda dati. StickPulse può accenderla da solo: aggiunge due righe al file user.cfg del gioco.".into(),
+        dettaglio: None,
+        bottone: Some(("Accendila", Azione::Accendi)),
+    })
+}
+
 /// Quello che non va adesso e come si rimedia, dal più importante.
 pub fn problemi(c: &Config, v: &Vista) -> Vec<Problema> {
     if v.pausa {
         return vec![];
     }
     // Finché ci sono i primi passi, del gioco parlano loro.
-    let mut p: Vec<Problema> = problema_gioco(&v.gioco).filter(|_| c.gioco_visto).into_iter().collect();
+    // La telemetria spenta è un problema solo se il gioco è aperto e non si fa sentire.
+    let muto = || problema_telemetria(c, v).filter(|_| v.telemetria.aperto || v.telemetria.da_riaprire);
+    let mut p: Vec<Problema> = problema_gioco(&v.gioco).or_else(muto).filter(|_| c.gioco_visto).into_iter().collect();
     if let Some(e) = &v.errore_led {
         p.push(Problema {
             testo: "Un dispositivo non risponde".into(),

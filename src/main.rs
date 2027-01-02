@@ -10,11 +10,13 @@ mod case;
 mod config;
 mod disegni;
 mod finestra;
+mod gioco;
 mod hue;
 mod led;
 mod logitech;
 mod miboxer;
 mod openrgb;
+mod processi;
 mod reazioni;
 mod regole;
 mod simulatore;
@@ -90,6 +92,8 @@ impl Tipo {
 pub struct Stato {
     config: Config,
     gioco: Gioco,
+    /// Com'è messa negli user.cfg del gioco.
+    telemetria: gioco::Telemetria,
     frame: Option<sc::TelemetryStreamResponse>,
     motore: regole::Motore,
     joystick: Vec<Joystick>,
@@ -160,6 +164,7 @@ impl Stato {
         Arc::new(Mutex::new(Stato {
             config,
             gioco: Gioco::Spento,
+            telemetria: Default::default(),
             frame: None,
             motore: Default::default(),
             joystick: vec![],
@@ -211,6 +216,7 @@ fn main() -> eframe::Result {
     avvio::AVVIO.segui(&exe);
     let (config, avviso) = Config::carica();
     let condiviso = Stato::nuovo(config.clone());
+    gioco::avvia(condiviso.clone());
     telemetria::avvia(condiviso.clone());
     aggiornamento::avvia(condiviso.clone(), exe.clone());
     striscia::avvia(condiviso.clone());

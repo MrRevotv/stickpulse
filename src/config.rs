@@ -534,6 +534,8 @@ pub struct Config {
     pub indirizzo: String,
     /// Vuota = la cerca da solo.
     pub cartella_gioco: String,
+    /// L'utente ha chiesto di tenere accesa la telemetria nello user.cfg del gioco.
+    pub accendi_telemetria: bool,
     pub aggiorna_da_solo: bool,
     /// La X nasconde la finestra vicino all'orologio invece di chiudere il programma.
     pub resta_acceso: bool,
@@ -567,6 +569,7 @@ impl Default for Config {
             navi: Navi::default(),
             indirizzo: "127.0.0.1:2942".into(),
             cartella_gioco: String::new(),
+            accendi_telemetria: false,
             aggiorna_da_solo: true,
             resta_acceso: true,
             area_spiegata: false,
